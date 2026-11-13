@@ -12,20 +12,22 @@ file that package owns.
 
 ## Build
 
-Meson + Ninja:
+Meson + Ninja, via `build.sh`:
 
 ```sh
-./build.sh                 # setup, build, and install both
-./build.sh --no-install    # setup and build only
-PREFIX=/usr/local ./build.sh
+./build.sh              # build + install both (default)
+./build.sh build        # build only, don't install
+./build.sh clean        # remove compiled objects/binaries
+./build.sh distclean    # wipe both build/ dirs entirely
+./build.sh uninstall
+PREFIX=/usr/local ./build.sh   # install elsewhere (default is /usr)
 ```
 
-Builds and installs `libfm-archive` first, then `pcmanfm`, in the
-correct order. Each project's `build/` directory is only configured
-(`meson setup`) once; re-running `build.sh` goes straight to `meson
-compile` (== `ninja`), and Meson picks up `ccache` on its own if it's
-installed, so repeat builds are fast. Delete a project's `build/`
-directory to force a clean reconfigure.
+Builds `libfm-archive` first, then `pcmanfm`, in the correct order.
+Each project's `build/` directory is only configured (`meson setup`)
+once; a plain build afterwards goes straight to `meson compile` (==
+`ninja`), and Meson picks up `ccache` on its own if it's installed, so
+repeat builds are fast.
 
 ## Archive browsing
 

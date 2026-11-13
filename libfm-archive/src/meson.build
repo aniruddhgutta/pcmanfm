@@ -1,9 +1,13 @@
 genmarshal = find_program('glib-genmarshal')
 
+# Both marshal headers are public (fm.h/fm-gtk.h #include them directly),
+# and were installed as part of LIBFM_INCLUDES/LIBFM_GTK_INCLUDES in the
+# original autotools build -- install them the same way here.
 fm_marshal = gnome.genmarshal('fm-marshal',
   sources: 'base/fm-marshal.list',
   prefix: 'fm_marshal',
-  install_header: false,
+  install_header: true,
+  install_dir: pkgincludedir,
 )
 fm_marshal_c = fm_marshal[0]
 fm_marshal_h = fm_marshal[1]
@@ -11,7 +15,8 @@ fm_marshal_h = fm_marshal[1]
 fm_gtk_marshal = gnome.genmarshal('fm-gtk-marshal',
   sources: 'gtk/fm-gtk-marshal.list',
   prefix: 'fm_marshal',
-  install_header: false,
+  install_header: true,
+  install_dir: pkgincludedir,
 )
 fm_gtk_marshal_c = fm_gtk_marshal[0]
 fm_gtk_marshal_h = fm_gtk_marshal[1]
