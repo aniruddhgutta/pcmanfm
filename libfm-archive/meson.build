@@ -1,7 +1,7 @@
 project('libfm-archive', 'c',
   version: '1.4.1',
   license: 'GPL-2.0-or-later',
-  default_options: ['c_std=gnu99', 'warning_level=1'],
+  default_options: ['c_std=gnu99', 'warning_level=1', 'buildtype=release', 'strip=true'],
   meson_version: '>=0.56.0',
 )
 
@@ -14,12 +14,13 @@ pkgconfig = import('pkgconfig')
 
 # ---------------------------------------------------------------------------
 # options (mirrors autotools --with-gtk=3 --disable-old-actions --disable-demo
-# --disable-gtk-doc, plus the --enable-udisks / --disable-exif switches)
+# --disable-gtk-doc --disable-udisks --disable-exif switches). udisks and the
+# demo file manager are permanently dropped (dead weight: pcmanfm never used
+# either, and this is a personal fork, not a general-purpose libfm), so
+# there's no option for them any more -- only exif stays configurable.
 # ---------------------------------------------------------------------------
 with_gtk = get_option('gtk')              # '3', '2' or 'none'
-enable_udisks = get_option('udisks')
 enable_exif_opt = get_option('exif')      # 'auto', 'true', 'false'
-enable_demo = get_option('demo')
 
 fmlibver = '1.0'
 abi_major = '4'          # from autotools -version-info 6:1:2 -> .so.4
@@ -71,11 +72,6 @@ else
 endif
 
 have_udisks = false
-dbus_dep = disabler()
-if enable_udisks
-  dbus_dep = dependency('dbus-glib-1')
-  have_udisks = true
-endif
 
 have_exif = false
 exif_dep = disabler()
@@ -160,7 +156,6 @@ giomodulesdir = join_paths(libdir, 'gio', 'modules')
 
 subdir('src')
 subdir('data')
-subdir('po')
 
 summary({
   'prefix': prefix,

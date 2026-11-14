@@ -1,8 +1,4 @@
 option('gtk', type: 'combo', choices: ['3', '2', 'none'], value: '3',
   description: 'Gtk+ version for libfm-archive-gtk build')
-option('udisks', type: 'boolean', value: false,
-  description: 'Build libfm with udisks support (Linux only)')
 option('exif', type: 'combo', choices: ['auto', 'true', 'false'], value: 'auto',
   description: 'Use libexif for faster thumbnail loading')
-option('demo', type: 'boolean', value: false,
-  description: 'Build libfm-demo file manager')

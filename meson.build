@@ -1,7 +1,7 @@
 project('pcmanfm', 'c',
   version: '1.4.0',
   license: 'GPL-2.0-or-later',
-  default_options: ['c_std=gnu99', 'warning_level=1'],
+  default_options: ['c_std=gnu99', 'warning_level=1', 'buildtype=release', 'strip=true'],
   meson_version: '>=0.60.0',
 )
 
@@ -55,5 +55,4 @@ configure_file(output: 'config.h', configuration: config_h)
 config_h_inc = include_directories('.')
 
 subdir('src')
-subdir('po')
 subdir('data')

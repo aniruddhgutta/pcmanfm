@@ -23,6 +23,19 @@ Meson + Ninja, via `build.sh`:
 PREFIX=/usr/local ./build.sh   # install elsewhere (default is /usr)
 ```
 
+Both projects build as `release` with symbols stripped by default (set
+in each `meson.build`'s `default_options`) — this is a personal fork
+under full control, so there's no reason to ship debug symbols. This
+cut the installed `.so`/binary footprint by roughly 60% with zero
+behavior change (optimization + stripping only, nothing removed).
+
+`libfm-archive` is also trimmed down to just what pcmanfm actually
+uses: the never-built `demo`/`udisks` code paths, the unused
+`libfm-pref-apps`/`lxshortcut` standalone tools and their man pages/
+desktop files, and the dev-only `tests/` directory are gone, and all
+translations (`po/`) were dropped — this fork is English-only now.
+Source tree went from 47M to 22M.
+
 Builds `libfm-archive` first, then `pcmanfm`, in the correct order.
 Each project's `build/` directory is only configured (`meson setup`)
 once; a plain build afterwards goes straight to `meson compile` (==

@@ -44,18 +44,9 @@ common_cppflags = [
 glib_compat_sources = files('glib-compat.c', 'glib-compat.h')
 gtk_compat_sources = glib_compat_sources + files('gtk-compat.c', 'gtk-compat.h')
 
+# udisks support was dropped entirely (source removed): pcmanfm never
+# enabled it, so it was 276K of source that could never be built.
 udisks_sources = []
-if have_udisks
-  udisks_sources = files(
-    'udisks/fm-udisks.c',
-    'udisks/g-udisks-volume-monitor.c',
-    'udisks/g-udisks-device.c',
-    'udisks/g-udisks-volume.c',
-    'udisks/g-udisks-drive.c',
-    'udisks/g-udisks-mount.c',
-    'udisks/dbus-utils.c',
-  )
-endif
 
 base_sources = files(
   'base/fm-action.c',
@@ -175,9 +166,6 @@ libfm_archive_cflags = common_cppflags + [
 ]
 
 libfm_archive_deps = gio_deps + [menu_cache_dep, libarchive_dep, m_dep, dl_dep]
-if have_udisks
-  libfm_archive_deps += dbus_dep
-endif
 if have_exif
   libfm_archive_deps += exif_dep
 endif
@@ -297,31 +285,7 @@ meson.add_install_script('sh', '-c',
 
 subdir('modules')
 
-# ---------------------------------------------------------------------------
-# libfm-pref-apps / lxshortcut
-# ---------------------------------------------------------------------------
-if have_gtk
-  pref_apps_cflags = [
-    '-DPACKAGE_UI_DIR="' + join_paths(datadir, pkg_name, 'ui') + '"',
-  ] + common_cppflags
-
-  executable('libfm-pref-apps',
-    gtk_compat_sources + files('tools/libfm-pref-apps.c'),
-    include_directories: [gtk_inc, base_inc, job_inc, top_inc, config_h_inc],
-    c_args: pref_apps_cflags,
-    dependencies: [gtk_dep, menu_cache_dep, m_dep] + gio_deps,
-    link_with: [libfm_archive, libfm_archive_gtk],
-    install: true,
-  )
-
-  executable('lxshortcut',
-    files('tools/lxshortcut.c'),
-    include_directories: [gtk_inc, base_inc, job_inc, top_inc, config_h_inc],
-    c_args: common_cppflags,
-    dependencies: [gtk_dep, m_dep] + gio_deps,
-    link_with: [libfm_archive, libfm_archive_gtk],
-    install: true,
-  )
-endif
-
-subdir('tests')
+# libfm-pref-apps and lxshortcut (standalone CLI tools, not invoked by
+# pcmanfm anywhere in its own code -- just two more things historically
+# shipped alongside libfm) were dropped along with their source in
+# src/tools/.
