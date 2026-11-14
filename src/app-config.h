@@ -142,6 +142,13 @@ FmConfig*   fm_app_config_new           ();
 
 void fm_app_config_load_from_profile(FmAppConfig* cfg, const char* name);
 
+/* Returns a newly-allocated path to the given profile's own config
+ * directory under the user's config dir: for "default" (or NULL/empty,
+ * meaning the same thing), that's the flat "~/.config/pcmanfm" itself;
+ * for any other, explicitly-chosen profile name, it's still its own
+ * "~/.config/pcmanfm/<name>/" subdirectory, exactly as before. */
+char* fm_app_config_get_profile_dir(const char* name);
+
 void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf);
 
 void fm_app_config_save_profile(FmAppConfig* cfg, const char* name);

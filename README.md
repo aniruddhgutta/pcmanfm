@@ -41,8 +41,43 @@ Known limitation: going "Up" from deep inside nested archive folders
 works normally; going "Up" from an archive's *own* top level correctly
 exits back to the real containing directory.
 
+## Config
+
+pcmanfm's own config (`~/.config/pcmanfm/pcmanfm.kdl` for the default
+profile — a custom `--profile name` still gets its own
+`~/.config/pcmanfm/<name>/pcmanfm.kdl`) is plain
+[KDL](https://kdl.dev) instead of the old ini-style format:
+
+```kdl
+ui {
+    always_show_tabs false
+    side_pane_mode places
+    sort name ascending
+    toolbar newtab navigation home
+    show_statusbar true
+}
+```
+
+It's genuinely two-way live: editing the file by hand while pcmanfm is
+running applies the change immediately (it's file-watched, no restart
+needed), and any setting changed from the UI is written back out
+immediately too. An old `pcmanfm.conf` from before this — including one
+still sitting in the old `~/.config/pcmanfm/default/` subdirectory, from
+before the default profile's config flattened to the top level — is
+detected once, loaded, and transparently upgraded in place.
+
+`pcmanfm.kdl` is the *only* config file now: it also absorbs everything
+that used to live in a separate `~/.config/libfm/libfm.conf` (icon
+sizes, the terminal/archiver commands, single-click, trash/delete
+confirmation, drop behavior, which Places entries show, and the rest of
+the Preferences dialog) — so the one file really does cover the whole
+Preferences dialog, not just the `ui`/`volume`/`autorun` tabs that were
+pcmanfm's own. `libfm.conf` itself is never read again after the
+one-time migration and never written to; it's just left alone, unused.
+
 ## Layout
 
 - `src/` — pcmanfm itself
+- `src/kdl-mini.{c,h}` — the small vendored KDL reader/writer backing the config above
 - `libfm-archive/` — the vendored libfm-archive fork (build it first)
 - `data/`, `po/` — pcmanfm's data files and translations

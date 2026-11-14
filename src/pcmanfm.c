@@ -602,7 +602,13 @@ void pcmanfm_save_config(gboolean immediate)
 {
     if(immediate)
     {
-        fm_config_save(fm_config, NULL);
+        /* fm_config (icon sizes, terminal/archiver commands, single-click,
+         * drop behavior, etc.) used to be saved separately here to its own
+         * ~/.config/libfm/libfm.conf; that's now folded into the same
+         * pcmanfm.kdl fm_app_config_save_profile() writes below (see
+         * fm_config_write_to_key_file() in app-config.c), so the whole
+         * Preferences dialog ends up in one file and this no longer
+         * writes libfm.conf at all. */
         fm_app_config_save_profile(app_config, profile);
     }
     else
@@ -705,7 +711,7 @@ void pcmanfm_open_folder_in_terminal(GtkWindow* parent, FmPath* dir)
 
 char* pcmanfm_get_profile_dir(gboolean create)
 {
-    char* dir = g_build_filename(g_get_user_config_dir(), "pcmanfm", profile ? profile : "default", NULL);
+    char* dir = fm_app_config_get_profile_dir(profile);
     if(create)
         g_mkdir_with_parents(dir, 0700);
     return dir;

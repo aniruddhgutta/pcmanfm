@@ -10,6 +10,111 @@
 #include <stdlib.h>
 
 #include "tab-page.h"
+#include "kdl-mini.h"
+
+/* Guards the live file-watcher below: set for the duration of our own
+ * writes to pcmanfm.kdl so the GFileMonitor callback they trigger knows
+ * to ignore them, instead of immediately reloading what we just saved
+ * (harmless, but pointless, and it would re-emit every "changed::*"
+ * signal right after the code that set those values already did). */
+static gboolean _cfg_writing_self = FALSE;
+static GFileMonitor *_cfg_file_mon = NULL;
+
+/* FmAppConfig (this file's own cfg type) is a direct subclass of the
+ * base FmConfig from libfm-archive (see fm-config.h) -- same GObject,
+ * base fields and all, so a plain cast is all that's needed to reach
+ * them. Preferences dialog settings like icon sizes, the terminal/
+ * archiver commands, single-click, drop behavior etc. live in those
+ * base fields and were, before this, persisted separately to their own
+ * ~/.config/libfm/libfm.conf (ini) via fm_config_save()/
+ * fm_config_load_from_file() -- infrastructure meant to be shared by
+ * any libfm-archive-based app. Since pcmanfm is the only thing built
+ * against this fork's libfm-archive, those settings are folded into
+ * the exact same pcmanfm.kdl instead below, so the whole Preferences
+ * dialog (not just pcmanfm's own "ui"/"volume"/"autorun" tabs) ends up
+ * in one file. fm_config_load_from_key_file() is libfm-archive's own
+ * public loader for these fields, reused as-is; the writer below
+ * mirrors fm_config_save()'s own field list (fm-config.c) but emits
+ * GKeyFile entries instead of hand-written ini text, into the very kf
+ * that pcmanfm's own settings are about to be written into. Neither
+ * side needed the key names changed: none of these groups/keys clash
+ * with pcmanfm's own "config"/"ui" keys. */
+static void fm_config_write_to_key_file(GKeyFile *kf, FmConfig *cfg)
+{
+    const char *drop_action;
+
+    g_key_file_set_boolean(kf, "config", "single_click", cfg->single_click);
+    g_key_file_set_boolean(kf, "config", "middle_click", cfg->middle_click);
+    g_key_file_set_boolean(kf, "config", "use_trash", cfg->use_trash);
+    g_key_file_set_boolean(kf, "config", "confirm_del", cfg->confirm_del);
+    g_key_file_set_boolean(kf, "config", "confirm_trash", cfg->confirm_trash);
+    g_key_file_set_boolean(kf, "config", "advanced_mode", cfg->advanced_mode);
+    g_key_file_set_boolean(kf, "config", "si_unit", cfg->si_unit);
+    g_key_file_set_boolean(kf, "config", "force_startup_notify", cfg->force_startup_notify);
+    g_key_file_set_boolean(kf, "config", "date_iso_8601", cfg->date_iso_8601);
+    g_key_file_set_boolean(kf, "config", "backup_as_hidden", cfg->backup_as_hidden);
+    g_key_file_set_boolean(kf, "config", "no_usb_trash", cfg->no_usb_trash);
+    g_key_file_set_boolean(kf, "config", "no_child_non_expandable", cfg->no_child_non_expandable);
+    g_key_file_set_boolean(kf, "config", "show_full_names", cfg->show_full_names);
+    g_key_file_set_boolean(kf, "config", "only_user_templates", cfg->only_user_templates);
+    g_key_file_set_boolean(kf, "config", "template_run_app", cfg->template_run_app);
+    g_key_file_set_boolean(kf, "config", "template_type_once", cfg->template_type_once);
+    g_key_file_set_integer(kf, "config", "auto_selection_delay", cfg->auto_selection_delay);
+    switch (cfg->drop_default_action)
+    {
+    case FM_DND_DEST_DROP_AUTO: drop_action = "auto"; break;
+    case FM_DND_DEST_DROP_COPY: drop_action = "copy"; break;
+    case FM_DND_DEST_DROP_MOVE: drop_action = "move"; break;
+    case FM_DND_DEST_DROP_ASK: drop_action = "ask"; break;
+    default: drop_action = NULL; break;
+    }
+    if (drop_action)
+        g_key_file_set_string(kf, "config", "drop_default_action", drop_action);
+    g_key_file_set_boolean(kf, "config", "defer_content_test", cfg->defer_content_test);
+    g_key_file_set_boolean(kf, "config", "quick_exec", cfg->quick_exec);
+#ifdef USE_UDISKS
+    g_key_file_set_boolean(kf, "config", "show_internal_volumes", cfg->show_internal_volumes);
+#endif
+    if (cfg->terminal)
+        g_key_file_set_string(kf, "config", "terminal", cfg->terminal);
+    if (cfg->archiver)
+        g_key_file_set_string(kf, "config", "archiver", cfg->archiver);
+    if (cfg->format_cmd)
+        g_key_file_set_string(kf, "config", "format_cmd", cfg->format_cmd);
+    g_key_file_set_boolean(kf, "config", "thumbnail_local", cfg->thumbnail_local);
+    g_key_file_set_integer(kf, "config", "thumbnail_max", cfg->thumbnail_max);
+    if (cfg->modules_blacklist)
+        g_key_file_set_string_list(kf, "config", "modules_blacklist",
+                                   (const char *const *)cfg->modules_blacklist,
+                                   g_strv_length(cfg->modules_blacklist));
+    if (cfg->modules_whitelist)
+        g_key_file_set_string_list(kf, "config", "modules_whitelist",
+                                   (const char *const *)cfg->modules_whitelist,
+                                   g_strv_length(cfg->modules_whitelist));
+    g_key_file_set_boolean(kf, "config", "smart_desktop_autodrop", cfg->smart_desktop_autodrop);
+
+    g_key_file_set_integer(kf, "ui", "big_icon_size", cfg->big_icon_size);
+    g_key_file_set_integer(kf, "ui", "small_icon_size", cfg->small_icon_size);
+    g_key_file_set_integer(kf, "ui", "pane_icon_size", cfg->pane_icon_size);
+    g_key_file_set_integer(kf, "ui", "thumbnail_size", cfg->thumbnail_size);
+    g_key_file_set_boolean(kf, "ui", "show_thumbnail", cfg->show_thumbnail);
+    g_key_file_set_boolean(kf, "ui", "shadow_hidden", cfg->shadow_hidden);
+    if (cfg->list_view_size_units && cfg->list_view_size_units[0])
+        cfg->list_view_size_units[1] = '\0';
+    if (cfg->list_view_size_units)
+        g_key_file_set_string(kf, "ui", "list_view_size_units", cfg->list_view_size_units);
+    if (cfg->saved_search)
+        g_key_file_set_string(kf, "ui", "saved_search", cfg->saved_search);
+
+    g_key_file_set_boolean(kf, "places", "places_home", cfg->places_home);
+    g_key_file_set_boolean(kf, "places", "places_desktop", cfg->places_desktop);
+    g_key_file_set_boolean(kf, "places", "places_root", cfg->places_root);
+    g_key_file_set_boolean(kf, "places", "places_computer", cfg->places_computer);
+    g_key_file_set_boolean(kf, "places", "places_trash", cfg->places_trash);
+    g_key_file_set_boolean(kf, "places", "places_applications", cfg->places_applications);
+    g_key_file_set_boolean(kf, "places", "places_network", cfg->places_network);
+    g_key_file_set_boolean(kf, "places", "places_unmounted", cfg->places_unmounted);
+}
 
 #if !FM_CHECK_VERSION(1, 2, 0)
 typedef struct
@@ -548,6 +653,12 @@ static void fm_app_config_init_toolbar_defaults(FmAppConfig *cfg)
 
 static void fm_app_config_init(FmAppConfig *cfg)
 {
+    /* One-time migration seed: if an old ~/.config/libfm/libfm.conf
+     * exists from before fm_config's fields moved into pcmanfm.kdl (see
+     * fm_config_write_to_key_file() below), this picks up its values as
+     * defaults; fm_app_config_load_from_profile() below then overrides
+     * them with whatever pcmanfm.kdl already has. libfm.conf itself is
+     * left alone (not deleted) -- it's just never written to again. */
     fm_config_load_from_file((FmConfig*)cfg, NULL);
 
     fm_app_config_init_behavior_defaults(cfg);
@@ -886,71 +997,211 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
     fm_key_file_get_bool(kf, "ui", "pathbar_mode_buttons", &cfg->pathbar_mode_buttons);
 }
 
-static void fm_app_config_load_system_profiles(FmAppConfig *cfg, GKeyFile *kf,
-                                                const char *name)
+/* Loads whichever of "<dir_path>/pcmanfm.kdl" or the older
+ * "<dir_path>/pcmanfm.conf" (ini, via GKeyFile directly) exists, applying
+ * it to @cfg. Returns TRUE if anything was loaded, and if @was_ini is
+ * non-NULL, tells the caller which format it came from -- so a caller
+ * that cares (the user's own profile) can upgrade it to KDL on the
+ * spot. */
+static gboolean fm_app_config_load_profile_dir(FmAppConfig *cfg, const char *dir_path,
+                                                gboolean *was_ini)
+{
+    char *path = g_build_filename(dir_path, "pcmanfm.kdl", NULL);
+    GKeyFile *kf = kdl_file_load(path);
+    gboolean found = FALSE;
+
+    g_free(path);
+    if (kf)
+    {
+        fm_app_config_load_from_key_file(cfg, kf);
+        fm_config_load_from_key_file(FM_CONFIG(cfg), kf);
+        g_key_file_free(kf);
+        if (was_ini)
+            *was_ini = FALSE;
+        return TRUE;
+    }
+
+    path = g_build_filename(dir_path, "pcmanfm.conf", NULL);
+    kf = g_key_file_new();
+    if (g_key_file_load_from_file(kf, path, 0, NULL))
+    {
+        fm_app_config_load_from_key_file(cfg, kf);
+        fm_config_load_from_key_file(FM_CONFIG(cfg), kf);
+        found = TRUE;
+        if (was_ini)
+            *was_ini = TRUE;
+    }
+    g_key_file_free(kf);
+    g_free(path);
+    return found;
+}
+
+static void fm_app_config_load_system_profiles(FmAppConfig *cfg, const char *name)
 {
     const gchar * const *dirs = g_get_system_config_dirs();
     const gchar * const *dir;
 
     for (dir = dirs; *dir; ++dir)
     {
-        char *path = g_build_filename(*dir, "pcmanfm", name, "pcmanfm.conf", NULL);
+        char *dir_path = g_build_filename(*dir, "pcmanfm", name, NULL);
 
-        if (g_key_file_load_from_file(kf, path, 0, NULL))
-            fm_app_config_load_from_key_file(cfg, kf);
-        g_free(path);
+        fm_app_config_load_profile_dir(cfg, dir_path, NULL);
+        g_free(dir_path);
     }
 }
 
-static void fm_app_config_migrate_old_profile(const char *old_path, const char *name)
+char *fm_app_config_get_profile_dir(const char *name)
 {
-    char *new_dir = g_build_filename(g_get_user_config_dir(), "pcmanfm", name, NULL);
-
-    if (g_mkdir_with_parents(new_dir, 0700) == 0)
-    {
-        char *new_path = g_build_filename(new_dir, "pcmanfm.conf", NULL);
-
-        rename(old_path, new_path);
-        g_free(new_path);
-    }
-    g_free(new_dir);
+    if (!name || !*name || strcmp(name, "default") == 0)
+        return g_build_filename(g_get_user_config_dir(), "pcmanfm", NULL);
+    return g_build_filename(g_get_user_config_dir(), "pcmanfm", name, NULL);
 }
 
-static void fm_app_config_load_user_profile(FmAppConfig *cfg, GKeyFile *kf,
-                                            const char *name, const char *old_name)
+static void fm_app_config_load_user_profile(FmAppConfig *cfg, const char *name,
+                                             const char *old_name)
 {
-    char *path = g_strconcat(g_get_user_config_dir(), "/pcmanfm/", old_name, ".conf", NULL);
+    gboolean is_flat = (!name || !*name || strcmp(name, "default") == 0);
+    char *very_old_path = g_strconcat(g_get_user_config_dir(), "/pcmanfm/", old_name,
+                                      ".conf", NULL);
+    char *dir = fm_app_config_get_profile_dir(name);
+    /* Only relevant for the "default" profile: where its own config
+     * used to live, back when every profile (including "default") got
+     * its own "~/.config/pcmanfm/<name>/" subdirectory. Checked as a
+     * migration source below so upgrading doesn't lose existing
+     * settings; never written to again once migrated. */
+    char *legacy_dir = is_flat
+        ? g_build_filename(g_get_user_config_dir(), "pcmanfm", "default", NULL)
+        : NULL;
+    gboolean needs_resave = FALSE;
 
-    if (G_UNLIKELY(g_key_file_load_from_file(kf, path, 0, NULL)))
+    if (G_UNLIKELY(g_file_test(very_old_path, G_FILE_TEST_EXISTS)))
     {
-        fm_app_config_load_from_key_file(cfg, kf);
-        fm_app_config_migrate_old_profile(path, name);
-    }
-    else
-    {
-        g_free(path);
-        path = g_build_filename(g_get_user_config_dir(), "pcmanfm", name, "pcmanfm.conf", NULL);
-        if (g_key_file_load_from_file(kf, path, 0, NULL))
+        /* pre-multi-profile top-level "~/.config/pcmanfm/<old_name>.conf" --
+         * older still than the per-profile-subdirectory scheme above. */
+        GKeyFile *kf = g_key_file_new();
+
+        if (g_key_file_load_from_file(kf, very_old_path, 0, NULL))
+        {
             fm_app_config_load_from_key_file(cfg, kf);
+            fm_config_load_from_key_file(FM_CONFIG(cfg), kf);
+        }
+        g_key_file_free(kf);
+        g_unlink(very_old_path);
+        needs_resave = TRUE;
     }
-    g_free(path);
+    else if (!fm_app_config_load_profile_dir(cfg, dir, NULL)
+             && legacy_dir && fm_app_config_load_profile_dir(cfg, legacy_dir, NULL))
+        needs_resave = TRUE;
+
+    if (needs_resave)
+    {
+        /* One-time upgrade: whatever we just loaded, from wherever
+         * above it was found, gets written straight back out to this
+         * profile's current, canonical location, and the old location
+         * cleaned up, so this migration only ever runs once. */
+        fm_app_config_save_profile(cfg, name);
+        if (legacy_dir)
+        {
+            char *old_kdl = g_build_filename(legacy_dir, "pcmanfm.kdl", NULL);
+            char *old_conf = g_build_filename(legacy_dir, "pcmanfm.conf", NULL);
+
+            g_unlink(old_kdl);
+            g_unlink(old_conf);
+            g_rmdir(legacy_dir); /* only succeeds once it's otherwise empty */
+            g_free(old_kdl);
+            g_free(old_conf);
+        }
+    }
+    g_free(very_old_path);
+    g_free(dir);
+    g_free(legacy_dir);
 }
 
 #if !FM_CHECK_VERSION(1, 2, 0)
 static void fm_app_config_load_folder_config_cache(const char *name)
 {
-    char *path = g_build_filename(g_get_user_config_dir(), "pcmanfm", name,
-                                  "dir-settings.conf", NULL);
+    char *dir = fm_app_config_get_profile_dir(name);
+    char *path = g_build_filename(dir, "dir-settings.conf", NULL);
 
+    g_free(dir);
     fc_cache = g_key_file_new();
     g_key_file_load_from_file(fc_cache, path, 0, NULL);
     g_free(path);
 }
 #endif
 
+/* The keys the rest of the app already watches live via detailed
+ * "changed::<key>" signals on the app config object (see main-win.c) --
+ * re-emitted here after an external edit to pcmanfm.kdl is picked up,
+ * the same way changing these from the Preferences dialog already
+ * does. Settings that aren't in this list still take the new value (it
+ * was just applied to the live @cfg object above), they just won't
+ * visibly update already-open windows until those windows' own next
+ * read of @cfg -- same limitation the Preferences dialog itself has for
+ * those same settings today. */
+static const char * const _live_watched_keys[] = {
+    "toolsbar", "always_show_tabs", "statusbar", "change_tab_on_drop",
+    "side_pane_mode", "big_icon_size", "show_full_names", "saved_search",
+    "home_path", NULL
+};
+
+static void on_cfg_file_changed(GFileMonitor *mon, GFile *file, GFile *other,
+                                GFileMonitorEvent evt, gpointer user_data)
+{
+    FmAppConfig *cfg = FM_APP_CONFIG(user_data);
+    int i;
+
+    (void)mon; (void)other;
+    if (_cfg_writing_self)
+        return; /* our own save just touched the file we're watching */
+    if (evt != G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT
+        && evt != G_FILE_MONITOR_EVENT_CREATED
+        && evt != G_FILE_MONITOR_EVENT_RENAMED)
+        return;
+
+    {
+        char *path = g_file_get_path(file);
+        GKeyFile *kf = path ? kdl_file_load(path) : NULL;
+
+        g_free(path);
+        if (!kf)
+            return;
+        fm_app_config_load_from_key_file(cfg, kf);
+        fm_config_load_from_key_file(FM_CONFIG(cfg), kf);
+        g_key_file_free(kf);
+    }
+    for (i = 0; _live_watched_keys[i]; i++)
+        fm_config_emit_changed(FM_CONFIG(cfg), _live_watched_keys[i]);
+}
+
+/* Starts watching the profile's pcmanfm.kdl for external edits (hand
+ * edits, another tool, syncing dotfiles, ...) so they take effect in
+ * the running app immediately -- the counterpart to every
+ * pcmanfm_save_config() call already writing the file immediately on
+ * any UI change. Only one profile is ever loaded per running pcmanfm,
+ * so one monitor for the process lifetime is enough. */
+static void fm_app_config_watch_profile(FmAppConfig *cfg, const char *name)
+{
+    char *dir;
+    char *path;
+    GFile *file;
+
+    if (_cfg_file_mon)
+        return;
+
+    dir = fm_app_config_get_profile_dir(name);
+    path = g_build_filename(dir, "pcmanfm.kdl", NULL);
+    g_free(dir);
+    file = g_file_new_for_path(path);
+    _cfg_file_mon = g_file_monitor_file(file, G_FILE_MONITOR_NONE, NULL, NULL);
+    if (_cfg_file_mon)
+        g_signal_connect(_cfg_file_mon, "changed", G_CALLBACK(on_cfg_file_changed), cfg);
+    g_object_unref(file);
+    g_free(path);
+}
+
 void fm_app_config_load_from_profile(FmAppConfig* cfg, const char* name)
 {
-    GKeyFile* kf = g_key_file_new();
     const char* old_name = name;
 
     if(!name || !*name)
@@ -959,9 +1210,9 @@ void fm_app_config_load_from_profile(FmAppConfig* cfg, const char* name)
         old_name = "pcmanfm";
     }
 
-    fm_app_config_load_system_profiles(cfg, kf, name);
-    fm_app_config_load_user_profile(cfg, kf, name, old_name);
-    g_key_file_free(kf);
+    fm_app_config_load_system_profiles(cfg, name);
+    fm_app_config_load_user_profile(cfg, name, old_name);
+    fm_app_config_watch_profile(cfg, name);
 
 #if !FM_CHECK_VERSION(1, 2, 0)
     fm_app_config_load_folder_config_cache(name);
@@ -1201,128 +1452,162 @@ void fm_app_config_save_desktop_config(GString *buf, const char *group, FmDeskto
 #endif
 }
 
-static void _save_choice(gpointer key, gpointer val, gpointer buf)
+static void _save_choice(gpointer key, gpointer val, gpointer _kf)
 {
+    GKeyFile *kf = _kf;
     FmAutorunChoice *choice = val;
+    char *value;
 
     if (!choice->dont_ask && !choice->last_used)
         return;
-    g_string_append_printf(buf, "%s=%s%s\n", (char*)key,
-                           choice->dont_ask ? "*" : "",
-                           choice->last_used ? choice->last_used : "");
+    value = g_strconcat(choice->dont_ask ? "*" : "",
+                        choice->last_used ? choice->last_used : "", NULL);
+    g_key_file_set_string(kf, "autorun", (char *)key, value);
+    g_free(value);
 }
 
-static void fm_app_config_write_config_section(GString *buf, FmAppConfig *cfg)
+/* Same as _save_sort() above, but for pcmanfm.conf's own "ui"/"sort"
+ * key (a GKeyFile string list) rather than the desktop-items cache
+ * file's hand-written text (which _save_sort() still serves). */
+#if FM_CHECK_VERSION(1, 0, 2)
+static void _save_sort_kf(GKeyFile *kf, const char *group, FmSortMode mode,
+                          FmFolderModelCol col)
 {
-    g_string_append(buf, "[config]\n");
-    g_string_append_printf(buf, "bm_open_method=%d\n", cfg->bm_open_method);
+    const char *name = fm_folder_model_col_get_name(col);
+    const char *list[4];
+    int n = 0;
+
+    if (name == NULL)
+        name = fm_folder_model_col_get_name(FM_FOLDER_MODEL_COL_NAME);
+    list[n++] = name;
+    list[n++] = FM_SORT_IS_ASCENDING(mode) ? "ascending" : "descending";
+    if (mode & FM_SORT_CASE_SENSITIVE)
+        list[n++] = "case";
+#if FM_CHECK_VERSION(1, 2, 0)
+    if (mode & FM_SORT_NO_FOLDER_FIRST)
+        list[n++] = "mingle";
+#endif
+    g_key_file_set_string_list(kf, group, "sort", list, n);
+}
+#else
+static void _save_sort_kf(GKeyFile *kf, const char *group, GtkSortType type, int col)
+{
+    g_key_file_set_integer(kf, group, "sort_type", type);
+    g_key_file_set_integer(kf, group, "sort_by", col);
+}
+#endif
+
+/* The config is stored on disk as KDL (see kdl-mini.c): kdl_file_save()
+ * just needs a plain GKeyFile to serialize, so every write_* function
+ * below builds the same groups/keys the loader above already expects --
+ * none of the load-side parsing logic had to change at all. */
+
+static void fm_app_config_write_config_section(GKeyFile *kf, FmAppConfig *cfg)
+{
+    g_key_file_set_integer(kf, "config", "bm_open_method", cfg->bm_open_method);
 #if FM_CHECK_VERSION(1, 2, 0)
     if (cfg->home_path && cfg->home_path[0]
         && strcmp(cfg->home_path, fm_get_home_dir()) != 0)
-        g_string_append_printf(buf, "home_path=%s\n", cfg->home_path);
+        g_key_file_set_string(kf, "config", "home_path", cfg->home_path);
 #endif
 }
 
-static void fm_app_config_write_volume_section(GString *buf, FmAppConfig *cfg)
+static void fm_app_config_write_volume_section(GKeyFile *kf, FmAppConfig *cfg)
 {
-    g_string_append(buf, "\n[volume]\n");
-    g_string_append_printf(buf, "mount_on_startup=%d\n", cfg->mount_on_startup);
-    g_string_append_printf(buf, "mount_removable=%d\n", cfg->mount_removable);
-    g_string_append_printf(buf, "autorun=%d\n", cfg->autorun);
+    g_key_file_set_boolean(kf, "volume", "mount_on_startup", cfg->mount_on_startup);
+    g_key_file_set_boolean(kf, "volume", "mount_removable", cfg->mount_removable);
+    g_key_file_set_boolean(kf, "volume", "autorun", cfg->autorun);
 }
 
-static void fm_app_config_write_autorun_section(GString *buf, FmAppConfig *cfg)
+static void fm_app_config_write_autorun_section(GKeyFile *kf, FmAppConfig *cfg)
 {
     if (g_hash_table_size(cfg->autorun_choices) == 0)
         return;
 
-    g_string_append(buf, "\n[autorun]\n");
-    g_hash_table_foreach(cfg->autorun_choices, _save_choice, buf);
+    g_hash_table_foreach(cfg->autorun_choices, _save_choice, kf);
 }
 
-static void fm_app_config_write_ui_window_settings(GString *buf, FmAppConfig *cfg)
+static void fm_app_config_write_ui_window_settings(GKeyFile *kf, FmAppConfig *cfg)
 {
-    g_string_append_printf(buf, "always_show_tabs=%d\n", cfg->always_show_tabs);
-    g_string_append_printf(buf, "max_tab_chars=%d\n", cfg->max_tab_chars);
-    g_string_append_printf(buf, "win_width=%d\n", cfg->win_width);
-    g_string_append_printf(buf, "win_height=%d\n", cfg->win_height);
+    g_key_file_set_boolean(kf, "ui", "always_show_tabs", cfg->always_show_tabs);
+    g_key_file_set_integer(kf, "ui", "max_tab_chars", cfg->max_tab_chars);
+    g_key_file_set_integer(kf, "ui", "win_width", cfg->win_width);
+    g_key_file_set_integer(kf, "ui", "win_height", cfg->win_height);
     if (cfg->maximized)
-        g_string_append(buf, "maximized=1\n");
-    g_string_append_printf(buf, "splitter_pos=%d\n", cfg->splitter_pos);
-    g_string_append_printf(buf, "media_in_new_tab=%d\n", cfg->media_in_new_tab);
-    g_string_append_printf(buf, "desktop_folder_new_win=%d\n", cfg->desktop_folder_new_win);
-    g_string_append_printf(buf, "change_tab_on_drop=%d\n", cfg->change_tab_on_drop);
-    g_string_append_printf(buf, "close_on_unmount=%d\n", cfg->close_on_unmount);
+        g_key_file_set_boolean(kf, "ui", "maximized", TRUE);
+    g_key_file_set_integer(kf, "ui", "splitter_pos", cfg->splitter_pos);
+    g_key_file_set_boolean(kf, "ui", "media_in_new_tab", cfg->media_in_new_tab);
+    g_key_file_set_boolean(kf, "ui", "desktop_folder_new_win", cfg->desktop_folder_new_win);
+    g_key_file_set_boolean(kf, "ui", "change_tab_on_drop", cfg->change_tab_on_drop);
+    g_key_file_set_boolean(kf, "ui", "close_on_unmount", cfg->close_on_unmount);
 }
 
-static void fm_app_config_write_ui_side_pane_mode(GString *buf, FmAppConfig *cfg)
+static void fm_app_config_write_ui_side_pane_mode(GKeyFile *kf, FmAppConfig *cfg)
 {
 #if FM_CHECK_VERSION(1, 2, 0)
-    g_string_append_printf(buf, "focus_previous=%d\n", cfg->focus_previous);
-    g_string_append(buf, "side_pane_mode=");
+    const char *list[2];
+    int n = 0;
+
+    g_key_file_set_boolean(kf, "ui", "focus_previous", cfg->focus_previous);
     if (cfg->side_pane_mode & FM_SP_HIDE)
-        g_string_append(buf, "hidden;");
-    g_string_append_printf(buf, "%s\n",
-                           fm_side_pane_get_mode_name(cfg->side_pane_mode & FM_SP_MODE_MASK));
+        list[n++] = "hidden";
+    list[n++] = fm_side_pane_get_mode_name(cfg->side_pane_mode & FM_SP_MODE_MASK);
+    g_key_file_set_string_list(kf, "ui", "side_pane_mode", list, n);
 #else
-    g_string_append_printf(buf, "side_pane_mode=%d\n", cfg->side_pane_mode);
+    g_key_file_set_integer(kf, "ui", "side_pane_mode", cfg->side_pane_mode);
 #endif
 }
 
-static void fm_app_config_write_ui_view_settings(GString *buf, FmAppConfig *cfg)
+static void fm_app_config_write_ui_view_settings(GKeyFile *kf, FmAppConfig *cfg)
 {
 #if FM_CHECK_VERSION(1, 0, 2)
-    g_string_append_printf(buf, "view_mode=%s\n", fm_standard_view_mode_to_str(cfg->view_mode));
+    g_key_file_set_string(kf, "ui", "view_mode", fm_standard_view_mode_to_str(cfg->view_mode));
 #else
-    g_string_append_printf(buf, "view_mode=%d\n", cfg->view_mode);
+    g_key_file_set_integer(kf, "ui", "view_mode", cfg->view_mode);
 #endif
-    g_string_append_printf(buf, "show_hidden=%d\n", cfg->show_hidden);
-    _save_sort(buf, cfg->sort_type, cfg->sort_by);
+    g_key_file_set_boolean(kf, "ui", "show_hidden", cfg->show_hidden);
+    _save_sort_kf(kf, "ui", cfg->sort_type, cfg->sort_by);
 #if FM_CHECK_VERSION(1, 0, 2)
     if (cfg->columns && cfg->columns[0])
-    {
-        char **colptr;
-
-        g_string_append(buf, "columns=");
-        for (colptr = cfg->columns; *colptr; colptr++)
-            g_string_append_printf(buf, "%s;", *colptr);
-        g_string_append_c(buf, '\n');
-    }
+        g_key_file_set_string_list(kf, "ui", "columns",
+                                   (const char *const *)cfg->columns,
+                                   g_strv_length(cfg->columns));
 #endif
 }
 
-static void fm_app_config_write_ui_toolbar_settings(GString *buf, FmAppConfig *cfg)
+static void fm_app_config_write_ui_toolbar_settings(GKeyFile *kf, FmAppConfig *cfg)
 {
-    g_string_append(buf, "toolbar=");
+    const char *list[5];
+    int n = 0;
+
     if (!cfg->tb.visible)
-        g_string_append(buf, "hidden;");
+        list[n++] = "hidden";
     if (cfg->tb.new_win)
-        g_string_append(buf, "newwin;");
+        list[n++] = "newwin";
     if (cfg->tb.new_tab)
-        g_string_append(buf, "newtab;");
+        list[n++] = "newtab";
     if (cfg->tb.nav)
-        g_string_append(buf, "navigation;");
+        list[n++] = "navigation";
     if (cfg->tb.home)
-        g_string_append(buf, "home;");
-    g_string_append_c(buf, '\n');
+        list[n++] = "home";
+    g_key_file_set_string_list(kf, "ui", "toolbar", list, n);
 }
 
-static void fm_app_config_write_ui_section(GString *buf, FmAppConfig *cfg)
+static void fm_app_config_write_ui_section(GKeyFile *kf, FmAppConfig *cfg)
 {
-    g_string_append(buf, "\n[ui]\n");
-    fm_app_config_write_ui_window_settings(buf, cfg);
-    fm_app_config_write_ui_side_pane_mode(buf, cfg);
-    fm_app_config_write_ui_view_settings(buf, cfg);
-    fm_app_config_write_ui_toolbar_settings(buf, cfg);
-    g_string_append_printf(buf, "show_statusbar=%d\n", cfg->show_statusbar);
-    g_string_append_printf(buf, "pathbar_mode_buttons=%d\n", cfg->pathbar_mode_buttons);
+    fm_app_config_write_ui_window_settings(kf, cfg);
+    fm_app_config_write_ui_side_pane_mode(kf, cfg);
+    fm_app_config_write_ui_view_settings(kf, cfg);
+    fm_app_config_write_ui_toolbar_settings(kf, cfg);
+    g_key_file_set_boolean(kf, "ui", "show_statusbar", cfg->show_statusbar);
+    g_key_file_set_boolean(kf, "ui", "pathbar_mode_buttons", cfg->pathbar_mode_buttons);
 }
 
-static void fm_app_config_write_profile_file(GString *buf, const char *dir_path)
+static void fm_app_config_write_profile_file(GKeyFile *kf, const char *dir_path)
 {
-    char *path = g_build_filename(dir_path, "pcmanfm.conf", NULL);
+    char *path = g_build_filename(dir_path, "pcmanfm.kdl", NULL);
 
-    g_file_set_contents(path, buf->str, buf->len, NULL);
+    kdl_file_save(kf, path);
     g_free(path);
 }
 
@@ -1333,18 +1618,21 @@ void fm_app_config_save_profile(FmAppConfig* cfg, const char* name)
     if(!name || !*name)
         name = "default";
 
-    dir_path = g_build_filename(g_get_user_config_dir(), "pcmanfm", name, NULL);
+    dir_path = fm_app_config_get_profile_dir(name);
     if(g_mkdir_with_parents(dir_path, 0700) != -1)
     {
-        GString* buf = g_string_sized_new(1024);
+        GKeyFile *kf = g_key_file_new();
 
-        fm_app_config_write_config_section(buf, cfg);
-        fm_app_config_write_volume_section(buf, cfg);
-        fm_app_config_write_autorun_section(buf, cfg);
-        fm_app_config_write_ui_section(buf, cfg);
+        fm_app_config_write_config_section(kf, cfg);
+        fm_app_config_write_volume_section(kf, cfg);
+        fm_app_config_write_autorun_section(kf, cfg);
+        fm_app_config_write_ui_section(kf, cfg);
+        fm_config_write_to_key_file(kf, FM_CONFIG(cfg));
 
-        fm_app_config_write_profile_file(buf, dir_path);
-        g_string_free(buf, TRUE);
+        _cfg_writing_self = TRUE;
+        fm_app_config_write_profile_file(kf, dir_path);
+        _cfg_writing_self = FALSE;
+        g_key_file_free(kf);
 
 #if FM_CHECK_VERSION(1, 2, 0)
         fm_folder_config_save_cache();
