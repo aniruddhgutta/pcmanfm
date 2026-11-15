@@ -2,6 +2,7 @@ pcmanfm_sources = files(
   'pcmanfm.c',
   'app-config.c',
   'kdl-mini.c',
+  'location-popup.c',
   'main-win.c',
   'tab-page.c',
   'desktop.c',

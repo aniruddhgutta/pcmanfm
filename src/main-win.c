@@ -18,6 +18,7 @@
 #include "pref.h"
 #include "tab-page.h"
 #include "connect-server.h"
+#include "location-popup.h"
 
 static void fm_main_win_destroy(GtkWidget *object);
 
@@ -1934,13 +1935,14 @@ static void on_toolbar_home(GtkToggleAction *act, FmMainWin *win)
 
 static void on_location(GtkAction* act, FmMainWin* win)
 {
-    gtk_widget_grab_focus(GTK_WIDGET(win->location));
-    if (app_config->pathbar_mode_buttons)
-    {
-        gtk_widget_show(GTK_WIDGET(win->location));
-        gtk_widget_show(gtk_ui_manager_get_widget(win->ui, "/toolbar/Go"));
-        gtk_widget_hide(GTK_WIDGET(win->path_bar));
-    }
+    (void)act;
+    /* Ctrl+L used to just focus the inline toolbar path entry; it now
+     * opens the floating, frecency-ranked jump popup instead (see
+     * location-popup.c) -- a zoxide-style "type a bit of where you
+     * want to go" rather than "edit the current path in place". The
+     * inline entry itself is untouched and still reachable by toggling
+     * path-bar mode from the View menu. */
+    location_popup_show(win);
 }
 
 static void bounce_action(GtkAction* act, FmMainWin* win)
@@ -2192,6 +2194,7 @@ static void on_tab_page_chdir(FmTabPage* page, FmPath* path, FmMainWin* win)
     fm_path_entry_set_path(win->location, path);
     fm_path_bar_set_path(win->path_bar, path);
     gtk_window_set_title(GTK_WINDOW(win), fm_tab_page_get_title(page));
+    location_popup_record_visit(path);
 }
 
 static void on_tab_page_got_focus(FmTabPage* page, FmMainWin* win)
@@ -2346,6 +2349,10 @@ static void on_notebook_switch_page_refresh_ui(FmMainWin* win, FmTabPage* page, 
     fm_path_entry_set_path(win->location, fm_tab_page_get_cwd(page));
     fm_path_bar_set_path(win->path_bar, fm_tab_page_get_cwd(page));
     gtk_window_set_title((GtkWindow*)win, fm_tab_page_get_title(page));
+    /* Also covers a brand new tab's initial directory, which never
+     * fires tab-page's own "chdir" signal the way actually navigating
+     * does. */
+    location_popup_record_visit(fm_tab_page_get_cwd(page));
 
     update_sort_menu(win);
     update_view_menu(win);

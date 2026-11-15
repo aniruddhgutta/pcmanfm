@@ -123,6 +123,30 @@ struct _FmAppConfig
 
     FmDesktopConfig desktop_section;
 
+    /* "gtk" (default: use the system GTK theme untouched) or "custom"
+     * (apply custom_font + every *_color field below as an application-
+     * wide CSS override, highest priority -- see
+     * pcmanfm_apply_appearance()). Each *_color field is a CSS color
+     * string (e.g. "#1e1e1e") or NULL to leave that part of the theme
+     * alone even while "custom" is otherwise active. fg_color/bg_color
+     * are the fallback/default pair (the file view, mainly); every
+     * other area falls back to them too when its own color isn't set,
+     * so setting just those two still re-colors the whole window. */
+    char *theme;
+    char *custom_font;    /* Pango font description string, e.g. "Sans 10" */
+    char *fg_color;
+    char *bg_color;
+    char *sidebar_fg_color;
+    char *sidebar_bg_color;
+    char *toolbar_fg_color;
+    char *toolbar_bg_color;
+    char *menubar_fg_color;
+    char *menubar_bg_color;
+    char *menu_fg_color;      /* dropdown/popup menus (incl. combo boxes) */
+    char *menu_bg_color;
+    char *selection_fg_color; /* selected file/row text */
+    char *selection_bg_color; /* selected file/row highlight */
+
     struct {
         gboolean visible : 1;
         gboolean new_win : 1;
@@ -150,6 +174,14 @@ void fm_app_config_load_from_profile(FmAppConfig* cfg, const char* name);
 char* fm_app_config_get_profile_dir(const char* name);
 
 void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf);
+
+/* Builds and (re)applies pcmanfm's application-wide GtkCssProvider from
+ * cfg->theme/custom_font/fg_color/bg_color: a no-op CSS (clearing any
+ * previous override) when theme is "gtk", or a font/color override at
+ * GTK_STYLE_PROVIDER_PRIORITY_APPLICATION when theme is "custom". Safe
+ * to call repeatedly -- each call replaces the same provider's CSS, it
+ * never stacks providers. */
+void pcmanfm_apply_appearance(FmAppConfig* cfg);
 
 void fm_app_config_save_profile(FmAppConfig* cfg, const char* name);
 

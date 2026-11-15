@@ -11,14 +11,49 @@
 
 #include "tab-page.h"
 #include "kdl-mini.h"
+#include <stddef.h>
 
-/* Guards the live file-watcher below: set for the duration of our own
- * writes to pcmanfm.kdl so the GFileMonitor callback they trigger knows
- * to ignore them, instead of immediately reloading what we just saved
- * (harmless, but pointless, and it would re-emit every "changed::*"
- * signal right after the code that set those values already did). */
-static gboolean _cfg_writing_self = FALSE;
-static GFileMonitor *_cfg_file_mon = NULL;
+/* Every appearance color field the "custom" theme can override, as a
+ * {kdl key, struct offset} table so the load/write/finalize code below
+ * doesn't need a hand-written line per field -- there's a lot of them
+ * (sidebar, toolbar, menubar, dropdown/popup menus, selection
+ * highlight, on top of the plain fg_color/bg_color fallback pair).
+ * "theme" and "font" (custom_font) aren't colors, so they're handled
+ * separately in the functions below instead of through this table. */
+typedef struct { const char *key; size_t offset; } FmAppearanceColorField;
+
+#define COLOR_FIELD(key, member) { key, offsetof(FmAppConfig, member) }
+static const FmAppearanceColorField _appearance_color_fields[] = {
+    COLOR_FIELD("fg_color", fg_color),
+    COLOR_FIELD("bg_color", bg_color),
+    COLOR_FIELD("sidebar_fg_color", sidebar_fg_color),
+    COLOR_FIELD("sidebar_bg_color", sidebar_bg_color),
+    COLOR_FIELD("toolbar_fg_color", toolbar_fg_color),
+    COLOR_FIELD("toolbar_bg_color", toolbar_bg_color),
+    COLOR_FIELD("menubar_fg_color", menubar_fg_color),
+    COLOR_FIELD("menubar_bg_color", menubar_bg_color),
+    COLOR_FIELD("menu_fg_color", menu_fg_color),
+    COLOR_FIELD("menu_bg_color", menu_bg_color),
+    COLOR_FIELD("selection_fg_color", selection_fg_color),
+    COLOR_FIELD("selection_bg_color", selection_bg_color),
+};
+#define N_APPEARANCE_COLOR_FIELDS \
+    (sizeof(_appearance_color_fields) / sizeof(_appearance_color_fields[0]))
+
+static char **fm_appearance_color_field_ptr(FmAppConfig *cfg, size_t offset)
+{
+    return (char **)((guint8 *)cfg + offset);
+}
+
+/* pcmanfm.kdl sync is one-way: the UI writes to it instantly (every
+ * setting change saves right away, see on_config_changed() et al in
+ * pcmanfm.c), but a hand edit of the file itself only takes effect on
+ * the next launch -- there used to be a GFileMonitor making that live
+ * too, but watching your own writes back out is an inherently racy
+ * thing to get right (GIO doesn't deliver "changed" synchronously, so
+ * telling an external edit apart from the tail end of our own save
+ * was never fully reliable) for a feature that's a nice-to-have at
+ * best, so it's gone. */
 
 /* FmAppConfig (this file's own cfg type) is a direct subclass of the
  * base FmConfig from libfm-archive (see fm-config.h) -- same GObject,
@@ -563,6 +598,14 @@ static void fm_app_config_finalize(GObject *object)
     g_free(cfg->home_path);
 #endif
 
+    g_free(cfg->theme);
+    g_free(cfg->custom_font);
+    {
+        size_t i;
+        for (i = 0; i < N_APPEARANCE_COLOR_FIELDS; i++)
+            g_free(*fm_appearance_color_field_ptr(cfg, _appearance_color_fields[i].offset));
+    }
+
     G_OBJECT_CLASS(fm_app_config_parent_class)->finalize(object);
 }
 
@@ -651,6 +694,16 @@ static void fm_app_config_init_toolbar_defaults(FmAppConfig *cfg)
     cfg->tb.new_win = FALSE;
 }
 
+static void fm_app_config_init_appearance_defaults(FmAppConfig *cfg)
+{
+    /* "gtk" means hands-off: the system theme applies exactly as it
+     * would with no override at all. */
+    cfg->theme = g_strdup("gtk");
+    cfg->custom_font = NULL;
+    /* every *_color field is already NULL from g_object_new()'s
+     * zero-initialized allocation; nothing else to set here. */
+}
+
 static void fm_app_config_init(FmAppConfig *cfg)
 {
     /* One-time migration seed: if an old ~/.config/libfm/libfm.conf
@@ -667,6 +720,7 @@ static void fm_app_config_init(FmAppConfig *cfg)
     fm_app_config_init_folder_view_defaults(cfg);
     fm_app_config_init_desktop_defaults(cfg);
     fm_app_config_init_toolbar_defaults(cfg);
+    fm_app_config_init_appearance_defaults(cfg);
     cfg->autorun_choices = g_hash_table_new_full(g_str_hash, g_str_equal,
                                                  g_free, _free_archoice);
 }
@@ -983,6 +1037,64 @@ static void fm_app_config_load_autorun_section(FmAppConfig *cfg, GKeyFile *kf)
     g_strfreev(tmpv);
 }
 
+static void fm_app_config_load_appearance_section(FmAppConfig *cfg, GKeyFile *kf)
+{
+    char *tmp;
+
+    if (!g_key_file_has_group(kf, "appearance"))
+        return;
+
+    tmp = g_key_file_get_string(kf, "appearance", "theme", NULL);
+    if (tmp)
+    {
+        gboolean is_custom = (strcmp(tmp, "custom") == 0);
+
+        g_free(cfg->theme);
+        /* only "gtk" and "custom" are meaningful; anything else falls
+         * back to "gtk" so a typo never silently applies a half-custom
+         * look. */
+        cfg->theme = g_strdup(is_custom ? "custom" : "gtk");
+        g_free(tmp);
+    }
+
+    tmp = g_key_file_get_string(kf, "appearance", "font", NULL);
+    if (tmp)
+    {
+        g_free(cfg->custom_font);
+        cfg->custom_font = tmp;
+    }
+
+    {
+        size_t i;
+        for (i = 0; i < N_APPEARANCE_COLOR_FIELDS; i++)
+        {
+            tmp = g_key_file_get_string(kf, "appearance",
+                                        _appearance_color_fields[i].key, NULL);
+            if (tmp)
+            {
+                char **field = fm_appearance_color_field_ptr(cfg, _appearance_color_fields[i].offset);
+                g_free(*field);
+                *field = tmp;
+            }
+        }
+    }
+}
+
+static void fm_app_config_write_appearance_section(GKeyFile *kf, FmAppConfig *cfg)
+{
+    size_t i;
+
+    g_key_file_set_string(kf, "appearance", "theme", cfg->theme ? cfg->theme : "gtk");
+    if (cfg->custom_font)
+        g_key_file_set_string(kf, "appearance", "font", cfg->custom_font);
+    for (i = 0; i < N_APPEARANCE_COLOR_FIELDS; i++)
+    {
+        char *value = *fm_appearance_color_field_ptr(cfg, _appearance_color_fields[i].offset);
+        if (value)
+            g_key_file_set_string(kf, "appearance", _appearance_color_fields[i].key, value);
+    }
+}
+
 void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
 {
     fm_app_config_load_behavior_section(cfg, kf);
@@ -995,6 +1107,7 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
     fm_key_file_get_bool(kf, "ui", "show_statusbar", &cfg->show_statusbar);
     fm_app_config_load_autorun_section(cfg, kf);
     fm_key_file_get_bool(kf, "ui", "pathbar_mode_buttons", &cfg->pathbar_mode_buttons);
+    fm_app_config_load_appearance_section(cfg, kf);
 }
 
 /* Loads whichever of "<dir_path>/pcmanfm.kdl" or the older
@@ -1130,76 +1243,6 @@ static void fm_app_config_load_folder_config_cache(const char *name)
 }
 #endif
 
-/* The keys the rest of the app already watches live via detailed
- * "changed::<key>" signals on the app config object (see main-win.c) --
- * re-emitted here after an external edit to pcmanfm.kdl is picked up,
- * the same way changing these from the Preferences dialog already
- * does. Settings that aren't in this list still take the new value (it
- * was just applied to the live @cfg object above), they just won't
- * visibly update already-open windows until those windows' own next
- * read of @cfg -- same limitation the Preferences dialog itself has for
- * those same settings today. */
-static const char * const _live_watched_keys[] = {
-    "toolsbar", "always_show_tabs", "statusbar", "change_tab_on_drop",
-    "side_pane_mode", "big_icon_size", "show_full_names", "saved_search",
-    "home_path", NULL
-};
-
-static void on_cfg_file_changed(GFileMonitor *mon, GFile *file, GFile *other,
-                                GFileMonitorEvent evt, gpointer user_data)
-{
-    FmAppConfig *cfg = FM_APP_CONFIG(user_data);
-    int i;
-
-    (void)mon; (void)other;
-    if (_cfg_writing_self)
-        return; /* our own save just touched the file we're watching */
-    if (evt != G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT
-        && evt != G_FILE_MONITOR_EVENT_CREATED
-        && evt != G_FILE_MONITOR_EVENT_RENAMED)
-        return;
-
-    {
-        char *path = g_file_get_path(file);
-        GKeyFile *kf = path ? kdl_file_load(path) : NULL;
-
-        g_free(path);
-        if (!kf)
-            return;
-        fm_app_config_load_from_key_file(cfg, kf);
-        fm_config_load_from_key_file(FM_CONFIG(cfg), kf);
-        g_key_file_free(kf);
-    }
-    for (i = 0; _live_watched_keys[i]; i++)
-        fm_config_emit_changed(FM_CONFIG(cfg), _live_watched_keys[i]);
-}
-
-/* Starts watching the profile's pcmanfm.kdl for external edits (hand
- * edits, another tool, syncing dotfiles, ...) so they take effect in
- * the running app immediately -- the counterpart to every
- * pcmanfm_save_config() call already writing the file immediately on
- * any UI change. Only one profile is ever loaded per running pcmanfm,
- * so one monitor for the process lifetime is enough. */
-static void fm_app_config_watch_profile(FmAppConfig *cfg, const char *name)
-{
-    char *dir;
-    char *path;
-    GFile *file;
-
-    if (_cfg_file_mon)
-        return;
-
-    dir = fm_app_config_get_profile_dir(name);
-    path = g_build_filename(dir, "pcmanfm.kdl", NULL);
-    g_free(dir);
-    file = g_file_new_for_path(path);
-    _cfg_file_mon = g_file_monitor_file(file, G_FILE_MONITOR_NONE, NULL, NULL);
-    if (_cfg_file_mon)
-        g_signal_connect(_cfg_file_mon, "changed", G_CALLBACK(on_cfg_file_changed), cfg);
-    g_object_unref(file);
-    g_free(path);
-}
-
 void fm_app_config_load_from_profile(FmAppConfig* cfg, const char* name)
 {
     const char* old_name = name;
@@ -1212,7 +1255,6 @@ void fm_app_config_load_from_profile(FmAppConfig* cfg, const char* name)
 
     fm_app_config_load_system_profiles(cfg, name);
     fm_app_config_load_user_profile(cfg, name, old_name);
-    fm_app_config_watch_profile(cfg, name);
 
 #if !FM_CHECK_VERSION(1, 2, 0)
     fm_app_config_load_folder_config_cache(name);
@@ -1627,11 +1669,10 @@ void fm_app_config_save_profile(FmAppConfig* cfg, const char* name)
         fm_app_config_write_volume_section(kf, cfg);
         fm_app_config_write_autorun_section(kf, cfg);
         fm_app_config_write_ui_section(kf, cfg);
+        fm_app_config_write_appearance_section(kf, cfg);
         fm_config_write_to_key_file(kf, FM_CONFIG(cfg));
 
-        _cfg_writing_self = TRUE;
         fm_app_config_write_profile_file(kf, dir_path);
-        _cfg_writing_self = FALSE;
         g_key_file_free(kf);
 
 #if FM_CHECK_VERSION(1, 2, 0)

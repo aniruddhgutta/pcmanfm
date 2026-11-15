@@ -167,6 +167,150 @@ static void on_config_changed(FmAppConfig *cfg, gpointer _unused)
     pcmanfm_save_config(FALSE);
 }
 
+/* The single GtkCssProvider pcmanfm's own appearance override lives in,
+ * added once at GTK_STYLE_PROVIDER_PRIORITY_APPLICATION (below a user's
+ * own ~/.config/gtk-3.0/gtk.css at PRIORITY_USER, but above the theme
+ * itself) -- so a "custom" theme overrides the GTK theme's font/colors,
+ * and switching back to "gtk" just loads empty CSS, handing control
+ * straight back to the system theme with nothing left overridden. */
+static GtkCssProvider *_appearance_css = NULL;
+
+static char *_css_escape(const char *s)
+{
+    /* Config values land in a double-quoted CSS string (the font-family
+     * value); escape the two characters that would break out of it. */
+    GString *out = g_string_sized_new(strlen(s));
+    const char *p;
+
+    for (p = s; *p; p++)
+    {
+        if (*p == '"' || *p == '\\')
+            g_string_append_c(out, '\\');
+        g_string_append_c(out, *p);
+    }
+    return g_string_free(out, FALSE);
+}
+
+/* Appends a "<selector> { color: ...; background-color: ...; }" rule
+ * for whichever of @fg/@bg are actually set, falling back to
+ * @fallback_fg/@fallback_bg (normally cfg->fg_color/bg_color, the
+ * whole-window default pair) when an area's own color isn't set.
+ * Emits nothing at all if neither resolves to a real value, so a
+ * fully-unconfigured area is left completely alone. */
+static void _append_color_rule(GString *css, const char *selector,
+                               const char *fg, const char *bg,
+                               const char *fallback_fg, const char *fallback_bg)
+{
+    const char *use_fg = (fg && *fg) ? fg : fallback_fg;
+    const char *use_bg = (bg && *bg) ? bg : fallback_bg;
+
+    if (!((use_fg && *use_fg) || (use_bg && *use_bg)))
+        return;
+    g_string_append_printf(css, "%s { ", selector);
+    if (use_fg && *use_fg)
+        g_string_append_printf(css, "color: %s; ", use_fg);
+    if (use_bg && *use_bg)
+        /* background-image: none clears a theme's toolbar/menu gradient,
+         * which would otherwise paint right over a flat background-color. */
+        g_string_append_printf(css, "background-color: %s; background-image: none; ", use_bg);
+    g_string_append(css, "}\n");
+}
+
+void pcmanfm_apply_appearance(FmAppConfig *cfg)
+{
+    GdkScreen *screen = gdk_screen_get_default();
+    GString *css = g_string_new(NULL);
+
+    if (!_appearance_css)
+    {
+        _appearance_css = gtk_css_provider_new();
+        gtk_style_context_add_provider_for_screen(screen,
+            GTK_STYLE_PROVIDER(_appearance_css),
+            GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+
+    if (cfg->theme && strcmp(cfg->theme, "custom") == 0)
+    {
+        if (cfg->custom_font && *cfg->custom_font)
+        {
+            PangoFontDescription *desc = pango_font_description_from_string(cfg->custom_font);
+            const char *family = pango_font_description_get_family(desc);
+            gint size = pango_font_description_get_size(desc);
+            gboolean size_is_abs = pango_font_description_get_size_is_absolute(desc);
+
+            if (family)
+            {
+                char *esc = _css_escape(family);
+                g_string_append_printf(css, "* { font-family: \"%s\"; ", esc);
+                g_free(esc);
+            }
+            else
+                g_string_append(css, "* { ");
+            if (size > 0)
+                g_string_append_printf(css, "font-size: %d%s; ",
+                                       size / PANGO_SCALE, size_is_abs ? "px" : "pt");
+            g_string_append(css, "}\n");
+            pango_font_description_free(desc);
+        }
+
+        /* A flatter, Nautilus-like look: strip every border/shadow a
+         * theme would normally draw around toolbars, the sidebar, the
+         * scrolled file-view area, the path bar entry, pane dividers,
+         * tab headers and popup menus -- none of those read as
+         * deliberate design in a flat UI, just leftover chrome.
+         * Applies whenever "custom" is on, independent of which colors
+         * are actually set. */
+        g_string_append(css,
+            "toolbar, .toolbar, headerbar "
+            "{ border: none; box-shadow: none; background-image: none; }\n"
+            ".sidebar, .sidebar treeview, treeview.sidebar "
+            "{ border: none; box-shadow: none; }\n"
+            "menu, .menu, menuitem "
+            "{ border: none; box-shadow: none; }\n"
+            "scrolledwindow, scrolledwindow.frame, .view "
+            "{ border: none; box-shadow: none; }\n"
+            "statusbar, statusbar > * "
+            "{ border: none; box-shadow: none; }\n"
+            "entry, .path-bar entry, pathbar entry "
+            "{ border: none; box-shadow: none; background-image: none; }\n"
+            "paned > separator "
+            "{ border: none; box-shadow: none; background-image: none; }\n"
+            "notebook, notebook header, notebook header tab "
+            "{ border: none; box-shadow: none; }\n"
+            "frame, frame > border "
+            "{ border: none; box-shadow: none; }\n");
+
+        _append_color_rule(css, "window, .view", cfg->fg_color, cfg->bg_color, NULL, NULL);
+        _append_color_rule(css, ".sidebar, .sidebar treeview, treeview.sidebar",
+                           cfg->sidebar_fg_color, cfg->sidebar_bg_color,
+                           cfg->fg_color, cfg->bg_color);
+        _append_color_rule(css, "toolbar, .toolbar",
+                           cfg->toolbar_fg_color, cfg->toolbar_bg_color,
+                           cfg->fg_color, cfg->bg_color);
+        _append_color_rule(css, "menubar",
+                           cfg->menubar_fg_color, cfg->menubar_bg_color,
+                           cfg->fg_color, cfg->bg_color);
+        _append_color_rule(css, "menu, .menu, menuitem",
+                           cfg->menu_fg_color, cfg->menu_bg_color,
+                           cfg->fg_color, cfg->bg_color);
+        _append_color_rule(css, "statusbar", NULL, NULL, cfg->fg_color, cfg->bg_color);
+        /* Selection highlight has no fallback to fg_color/bg_color --
+         * unlike every other area, leaving it unset should mean "keep
+         * the theme's own selection color", not "recolor it anyway". */
+        _append_color_rule(css, "*:selected, row:selected, treeview:selected",
+                           cfg->selection_fg_color, cfg->selection_bg_color, NULL, NULL);
+    }
+    /* theme == "gtk": css stays empty, clearing any previous override. */
+
+    gtk_css_provider_load_from_data(_appearance_css, css->str, css->len, NULL);
+    g_string_free(css, TRUE);
+}
+
+static void on_appearance_changed(FmAppConfig *cfg, gpointer _unused)
+{
+    pcmanfm_apply_appearance(cfg);
+}
+
 static gboolean init_gtk_and_parse_args(int* argc, char*** argv)
 {
     GError* err = NULL;
@@ -215,6 +359,8 @@ static FmConfig* init_fm_config(void)
 
     fm_app_config_load_from_profile(FM_APP_CONFIG(config), profile);
     g_signal_connect(config, "changed::saved_search", G_CALLBACK(on_config_changed), NULL);
+    g_signal_connect(config, "changed::appearance", G_CALLBACK(on_appearance_changed), NULL);
+    pcmanfm_apply_appearance(FM_APP_CONFIG(config));
 
     return config;
 }
