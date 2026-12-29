@@ -420,31 +420,6 @@ static void _parse_sort(GKeyFile *kf, const char *group, GtkSortType *mode,
 #endif
 
 #if FM_CHECK_VERSION(1, 0, 2)
-static void _save_sort(GString *buf, FmSortMode mode, FmFolderModelCol col)
-{
-    const char *name = fm_folder_model_col_get_name(col);
-
-    if (name == NULL)
-        name = fm_folder_model_col_get_name(FM_FOLDER_MODEL_COL_NAME);
-    g_string_append_printf(buf, "sort=%s;%s;", name,
-                           FM_SORT_IS_ASCENDING(mode) ? "ascending" : "descending");
-    if (mode & FM_SORT_CASE_SENSITIVE)
-        g_string_append(buf, "case;");
-#if FM_CHECK_VERSION(1, 2, 0)
-    if (mode & FM_SORT_NO_FOLDER_FIRST)
-        g_string_append(buf, "mingle;");
-#endif
-    g_string_append_c(buf, '\n');
-}
-#else
-static void _save_sort(GString *buf, GtkSortType type, int col)
-{
-    g_string_append_printf(buf, "sort_type=%d\n", type);
-    g_string_append_printf(buf, "sort_by=%d\n", col);
-}
-#endif
-
-#if FM_CHECK_VERSION(1, 0, 2)
 static void _parse_folder_config_sort(FmFolderConfig *fc, FmSortMode *mode,
                                       FmFolderModelCol *by)
 {
@@ -573,20 +548,6 @@ static void fm_app_config_finalize(GObject *object)
 #if FM_CHECK_VERSION(1, 0, 2)
     g_strfreev(cfg->columns);
 #endif
-    if (cfg->desktop_section.configured)
-    {
-      if(cfg->desktop_section.wallpapers_configured > 0)
-      {
-        int i;
-
-        for(i = 0; i < cfg->desktop_section.wallpapers_configured; i++)
-            g_free(cfg->desktop_section.wallpapers[i]);
-        g_free(cfg->desktop_section.wallpapers);
-      }
-      g_free(cfg->desktop_section.wallpaper);
-      g_free(cfg->desktop_section.desktop_font);
-      g_free(cfg->desktop_section.folder);
-    }
     g_hash_table_unref(cfg->autorun_choices);
 
 #if !FM_CHECK_VERSION(1, 2, 0)
@@ -636,7 +597,6 @@ static void fm_app_config_init_window_defaults(FmAppConfig *cfg)
     cfg->splitter_pos = 150;
     cfg->max_tab_chars = 32;
     cfg->media_in_new_tab = FALSE;
-    cfg->desktop_folder_new_win = FALSE;
     cfg->side_pane_mode = FM_SP_PLACES;
     cfg->show_statusbar = TRUE;
 #if FM_CHECK_VERSION(1, 2, 0)
@@ -655,16 +615,11 @@ static void fm_app_config_init_sort_defaults(FmAppConfig *cfg)
     cfg->sort_type = FM_SORT_ASCENDING;
     cfg->sort_by = FM_FOLDER_MODEL_COL_NAME;
 #if FM_CHECK_VERSION(1, 2, 0)
-    cfg->desktop_section.desktop_sort_type = FM_SORT_ASCENDING | FM_SORT_NO_FOLDER_FIRST;
 #else
-    cfg->desktop_section.desktop_sort_type = FM_SORT_ASCENDING;
 #endif
-    cfg->desktop_section.desktop_sort_by = FM_FOLDER_MODEL_COL_MTIME;
 #else
     cfg->sort_type = GTK_SORT_ASCENDING;
     cfg->sort_by = COL_FILE_NAME;
-    cfg->desktop_section.desktop_sort_type = GTK_SORT_ASCENDING;
-    cfg->desktop_section.desktop_sort_by = COL_FILE_MTIME;
 #endif
 }
 
@@ -673,19 +628,6 @@ static void fm_app_config_init_folder_view_defaults(FmAppConfig *cfg)
     cfg->view_mode = FM_FV_ICON_VIEW;
     cfg->show_hidden = FALSE;
     fm_app_config_init_sort_defaults(cfg);
-}
-
-static void fm_app_config_init_desktop_defaults(FmAppConfig *cfg)
-{
-    cfg->desktop_section.desktop_fg.red = cfg->desktop_section.desktop_fg.green =
-        cfg->desktop_section.desktop_fg.blue = 65535;
-    cfg->desktop_section.wallpaper_common = TRUE;
-#if FM_CHECK_VERSION(1, 2, 0)
-    cfg->desktop_section.show_documents = FALSE;
-    cfg->desktop_section.show_trash = TRUE;
-    cfg->desktop_section.show_mounts = FALSE;
-#endif
-    cfg->desktop_section.folder = NULL;
 }
 
 static void fm_app_config_init_toolbar_defaults(FmAppConfig *cfg)
@@ -718,7 +660,6 @@ static void fm_app_config_init(FmAppConfig *cfg)
     fm_app_config_init_volume_defaults(cfg);
     fm_app_config_init_window_defaults(cfg);
     fm_app_config_init_folder_view_defaults(cfg);
-    fm_app_config_init_desktop_defaults(cfg);
     fm_app_config_init_toolbar_defaults(cfg);
     fm_app_config_init_appearance_defaults(cfg);
     cfg->autorun_choices = g_hash_table_new_full(g_str_hash, g_str_equal,
@@ -729,145 +670,6 @@ static void fm_app_config_init(FmAppConfig *cfg)
 FmConfig *fm_app_config_new(void)
 {
     return (FmConfig*)g_object_new(FM_APP_CONFIG_TYPE, NULL);
-}
-
-static void fm_desktop_config_set_defaults(FmDesktopConfig *cfg)
-{
-    cfg->desktop_fg.red = cfg->desktop_fg.green = cfg->desktop_fg.blue = 65535;
-#if FM_CHECK_VERSION(1, 0, 2)
-#if FM_CHECK_VERSION(1, 2, 0)
-    cfg->desktop_sort_type = FM_SORT_ASCENDING | FM_SORT_NO_FOLDER_FIRST;
-#else
-    cfg->desktop_sort_type = FM_SORT_ASCENDING;
-#endif
-    cfg->desktop_sort_by = FM_FOLDER_MODEL_COL_MTIME;
-#else
-    cfg->desktop_sort_type = GTK_SORT_ASCENDING;
-    cfg->desktop_sort_by = COL_FILE_MTIME;
-#endif
-    cfg->wallpaper_common = TRUE;
-#if FM_CHECK_VERSION(1, 2, 0)
-    cfg->show_trash = TRUE;
-#endif
-    cfg->configured = TRUE;
-}
-
-static void fm_desktop_config_load_wallpaper_mode(GKeyFile *kf, const char *group,
-                                                   FmDesktopConfig *cfg)
-{
-    char *tmp = g_key_file_get_string(kf, group, "wallpaper_mode", NULL);
-
-    if (!tmp)
-        return;
-
-    if (tmp[0] >= '0' && tmp[0] <= '4')
-        cfg->wallpaper_mode = tmp[0] - '0';
-    else
-        cfg->wallpaper_mode = fm_app_wallpaper_get_mode_by_name(tmp);
-    if (cfg->wallpaper_mode == (FmWallpaperMode)-1)
-        cfg->wallpaper_mode = FM_WP_COLOR;
-    g_free(tmp);
-}
-
-static void fm_desktop_config_load_wallpapers(GKeyFile *kf, const char *group,
-                                              FmDesktopConfig *cfg)
-{
-    char *tmp;
-
-    if (cfg->wallpapers_configured > 0)
-    {
-        int i;
-
-        for (i = 0; i < cfg->wallpapers_configured; i++)
-            g_free(cfg->wallpapers[i]);
-        g_free(cfg->wallpapers);
-    }
-    g_free(cfg->wallpaper);
-    cfg->wallpaper = NULL;
-    fm_key_file_get_int(kf, group, "wallpapers_configured", &cfg->wallpapers_configured);
-    if (cfg->wallpapers_configured > 0)
-    {
-        char wpn_buf[32];
-        int i;
-
-        cfg->wallpapers = g_malloc(cfg->wallpapers_configured * sizeof(char *));
-        for (i = 0; i < cfg->wallpapers_configured; i++)
-        {
-            snprintf(wpn_buf, sizeof(wpn_buf), "wallpaper%d", i);
-            tmp = g_key_file_get_string(kf, group, wpn_buf, NULL);
-            cfg->wallpapers[i] = tmp;
-        }
-    }
-    fm_key_file_get_bool(kf, group, "wallpaper_common", &cfg->wallpaper_common);
-    if (cfg->wallpaper_common)
-    {
-        tmp = g_key_file_get_string(kf, group, "wallpaper", NULL);
-        if (tmp && tmp[0] == '\0')
-        {
-            g_free(tmp);
-            tmp = NULL;
-        }
-        g_free(cfg->wallpaper);
-        cfg->wallpaper = tmp;
-    }
-}
-
-static void fm_desktop_config_load_colors(GKeyFile *kf, const char *group,
-                                          FmDesktopConfig *cfg)
-{
-    char *tmp;
-
-    tmp = g_key_file_get_string(kf, group, "desktop_bg", NULL);
-    if(tmp)
-    {
-        gdk_color_parse(tmp, &cfg->desktop_bg);
-        g_free(tmp);
-    }
-    tmp = g_key_file_get_string(kf, group, "desktop_fg", NULL);
-    if(tmp)
-    {
-        gdk_color_parse(tmp, &cfg->desktop_fg);
-        g_free(tmp);
-    }
-    tmp = g_key_file_get_string(kf, group, "desktop_shadow", NULL);
-    if(tmp)
-    {
-        gdk_color_parse(tmp, &cfg->desktop_shadow);
-        g_free(tmp);
-    }
-}
-
-static void fm_desktop_config_load_remaining(GKeyFile *kf, const char *group,
-                                             FmDesktopConfig *cfg)
-{
-    char *tmp;
-
-    tmp = g_key_file_get_string(kf, group, "desktop_font", NULL);
-    g_free(cfg->desktop_font);
-    cfg->desktop_font = tmp;
-
-    g_free(cfg->folder);
-    cfg->folder = g_key_file_get_string(kf, group, "folder", NULL);
-
-    fm_key_file_get_bool(kf, group, "show_wm_menu", &cfg->show_wm_menu);
-    _parse_sort(kf, group, &cfg->desktop_sort_type, &cfg->desktop_sort_by);
-#if FM_CHECK_VERSION(1, 2, 0)
-    fm_key_file_get_bool(kf, group, "show_documents", &cfg->show_documents);
-    fm_key_file_get_bool(kf, group, "show_trash", &cfg->show_trash);
-    fm_key_file_get_bool(kf, group, "show_mounts", &cfg->show_mounts);
-#endif
-}
-
-void fm_app_config_load_desktop_config(GKeyFile *kf, const char *group, FmDesktopConfig *cfg)
-{
-    if (!g_key_file_has_group(kf, group))
-        return;
-
-    fm_desktop_config_set_defaults(cfg);
-    fm_desktop_config_load_wallpaper_mode(kf, group, cfg);
-    fm_desktop_config_load_wallpapers(kf, group, cfg);
-    fm_desktop_config_load_colors(kf, group, cfg);
-    fm_desktop_config_load_remaining(kf, group, cfg);
 }
 
 static void fm_app_config_load_behavior_section(FmAppConfig *cfg, GKeyFile *kf)
@@ -899,7 +701,6 @@ static void fm_app_config_load_window_section(FmAppConfig *cfg, GKeyFile *kf)
     fm_key_file_get_int(kf, "ui", "splitter_pos", &cfg->splitter_pos);
 
     fm_key_file_get_bool(kf, "ui", "media_in_new_tab", &cfg->media_in_new_tab);
-    fm_key_file_get_bool(kf, "ui", "desktop_folder_new_win", &cfg->desktop_folder_new_win);
     fm_key_file_get_bool(kf, "ui", "change_tab_on_drop", &cfg->change_tab_on_drop);
     fm_key_file_get_bool(kf, "ui", "close_on_unmount", &cfg->close_on_unmount);
 #if FM_CHECK_VERSION(1, 2, 0)
@@ -1099,7 +900,6 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
 {
     fm_app_config_load_behavior_section(cfg, kf);
     fm_app_config_load_volume_section(cfg, kf);
-    fm_app_config_load_desktop_config(kf, "desktop", &cfg->desktop_section);
     fm_app_config_load_window_section(cfg, kf);
     fm_app_config_load_side_pane_mode(cfg, kf);
     fm_app_config_load_folder_view_section(cfg, kf);
@@ -1442,58 +1242,6 @@ void fm_app_config_clear_config_for_path(FmPath *path)
 #endif
 }
 
-static void fm_desktop_config_save_wallpaper(GString *buf, FmDesktopConfig *cfg)
-{
-    g_string_append_printf(buf, "wallpaper_common=%d\n", cfg->wallpaper_common);
-    if (cfg->wallpapers && cfg->wallpapers_configured > 0)
-    {
-        int i;
-
-        g_string_append_printf(buf, "wallpapers_configured=%d\n", cfg->wallpapers_configured);
-        for (i = 0; i < cfg->wallpapers_configured; i++)
-            if (cfg->wallpapers[i])
-                g_string_append_printf(buf, "wallpaper%d=%s\n", i, cfg->wallpapers[i]);
-    }
-    if (cfg->wallpaper_common && cfg->wallpaper)
-        g_string_append_printf(buf, "wallpaper=%s\n", cfg->wallpaper);
-}
-
-static void fm_desktop_config_save_colors(GString *buf, FmDesktopConfig *cfg)
-{
-    g_string_append_printf(buf, "desktop_bg=#%02x%02x%02x\n",
-                           cfg->desktop_bg.red/257,
-                           cfg->desktop_bg.green/257,
-                           cfg->desktop_bg.blue/257);
-    g_string_append_printf(buf, "desktop_fg=#%02x%02x%02x\n",
-                           cfg->desktop_fg.red/257,
-                           cfg->desktop_fg.green/257,
-                           cfg->desktop_fg.blue/257);
-    g_string_append_printf(buf, "desktop_shadow=#%02x%02x%02x\n",
-                           cfg->desktop_shadow.red/257,
-                           cfg->desktop_shadow.green/257,
-                           cfg->desktop_shadow.blue/257);
-}
-
-void fm_app_config_save_desktop_config(GString *buf, const char *group, FmDesktopConfig *cfg)
-{
-    g_string_append_printf(buf, "[%s]\n"
-                                "wallpaper_mode=%s\n", group,
-                           fm_app_wallpaper_get_mode_name(cfg->wallpaper_mode));
-    fm_desktop_config_save_wallpaper(buf, cfg);
-    fm_desktop_config_save_colors(buf, cfg);
-    if(cfg->desktop_font && *cfg->desktop_font)
-        g_string_append_printf(buf, "desktop_font=%s\n", cfg->desktop_font);
-    if(cfg->folder)
-        g_string_append_printf(buf, "folder=%s\n", cfg->folder);
-    g_string_append_printf(buf, "show_wm_menu=%d\n", cfg->show_wm_menu);
-    _save_sort(buf, cfg->desktop_sort_type, cfg->desktop_sort_by);
-#if FM_CHECK_VERSION(1, 2, 0)
-    g_string_append_printf(buf, "show_documents=%d\n", cfg->show_documents);
-    g_string_append_printf(buf, "show_trash=%d\n", cfg->show_trash);
-    g_string_append_printf(buf, "show_mounts=%d\n", cfg->show_mounts);
-#endif
-}
-
 static void _save_choice(gpointer key, gpointer val, gpointer _kf)
 {
     GKeyFile *kf = _kf;
@@ -1508,9 +1256,8 @@ static void _save_choice(gpointer key, gpointer val, gpointer _kf)
     g_free(value);
 }
 
-/* Same as _save_sort() above, but for pcmanfm.conf's own "ui"/"sort"
- * key (a GKeyFile string list) rather than the desktop-items cache
- * file's hand-written text (which _save_sort() still serves). */
+/* For pcmanfm.conf's own "ui"/"sort"
+ * key (a GKeyFile string list). */
 #if FM_CHECK_VERSION(1, 0, 2)
 static void _save_sort_kf(GKeyFile *kf, const char *group, FmSortMode mode,
                           FmFolderModelCol col)
@@ -1579,7 +1326,6 @@ static void fm_app_config_write_ui_window_settings(GKeyFile *kf, FmAppConfig *cf
         g_key_file_set_boolean(kf, "ui", "maximized", TRUE);
     g_key_file_set_integer(kf, "ui", "splitter_pos", cfg->splitter_pos);
     g_key_file_set_boolean(kf, "ui", "media_in_new_tab", cfg->media_in_new_tab);
-    g_key_file_set_boolean(kf, "ui", "desktop_folder_new_win", cfg->desktop_folder_new_win);
     g_key_file_set_boolean(kf, "ui", "change_tab_on_drop", cfg->change_tab_on_drop);
     g_key_file_set_boolean(kf, "ui", "close_on_unmount", cfg->close_on_unmount);
 }
@@ -1704,36 +1450,3 @@ void fm_app_config_set_autorun_choice(FmAppConfig *cfg,
     choice->dont_ask = dont_ask;
 }
 
-typedef struct
-{
-    const char *name;
-    FmWallpaperMode mode;
-} _WPModeDesc;
-
-static const _WPModeDesc _wp_modes[] = {
-    { "color", FM_WP_COLOR },
-    { "stretch", FM_WP_STRETCH },
-    { "fit", FM_WP_FIT },
-    { "center", FM_WP_CENTER },
-    { "tile", FM_WP_TILE },
-    { "crop", FM_WP_CROP },
-    { "screen", FM_WP_SCREEN }
-};
-
-FmWallpaperMode fm_app_wallpaper_get_mode_by_name(const char *name)
-{
-    guint i;
-    if (name) for (i = 0; i < G_N_ELEMENTS(_wp_modes); i++)
-        if (strcmp(_wp_modes[i].name, name) == 0)
-            return _wp_modes[i].mode;
-    return (FmWallpaperMode)-1;
-}
-
-const char *fm_app_wallpaper_get_mode_name(FmWallpaperMode mode)
-{
-    guint i;
-    for (i = 0; i < G_N_ELEMENTS(_wp_modes); i++)
-        if (_wp_modes[i].mode == mode)
-            return _wp_modes[i].name;
-    return NULL;
-}

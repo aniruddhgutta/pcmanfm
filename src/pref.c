@@ -8,7 +8,6 @@
 
 #include "pref.h"
 #include "app-config.h"
-#include "desktop.h"
 #include "main-win.h"
 
 #include <glib/gi18n.h>

@@ -3,7 +3,6 @@
 #endif
 
 #include <gtk/gtk.h>
-#include <gdk/gdkx.h>
 #include <stdio.h>
 #include <glib/gi18n.h>
 
@@ -16,7 +15,6 @@
 #include <libfm-archive/fm-gtk.h>
 #include "app-config.h"
 #include "main-win.h"
-#include "desktop.h"
 #include "volume-manager.h"
 #include "pref.h"
 #include "pcmanfm.h"
@@ -31,14 +29,7 @@ static char** files_to_open = NULL;
 static int n_files_to_open = 0;
 static char* profile = NULL;
 static gboolean no_desktop = FALSE;
-static gboolean show_desktop = FALSE;
-static gboolean desktop_off = FALSE;
-static gboolean desktop_running = FALSE;
-static gboolean one_screen = FALSE;
 static gint show_pref = -1;
-static gboolean desktop_pref = FALSE;
-static char* set_wallpaper = NULL;
-static char* wallpaper_mode = NULL;
 static gboolean new_win = FALSE;
 #if FM_CHECK_VERSION(1, 0, 2)
 static gboolean find_files = FALSE;
@@ -54,12 +45,6 @@ static GOptionEntry opt_entries[] =
     { "daemon-mode", 'd', 0, G_OPTION_ARG_NONE, &daemon_mode, N_("Run PCManFM as a daemon"), NULL },
     { "no-desktop", '\0', 0, G_OPTION_ARG_NONE, &no_desktop, N_("No function. Just to be compatible with nautilus"), NULL },
 
-    { "desktop", '\0', 0, G_OPTION_ARG_NONE, &show_desktop, N_("Launch desktop manager"), NULL },
-    { "desktop-off", '\0', 0, G_OPTION_ARG_NONE, &desktop_off, N_("Turn off desktop manager if it's running"), NULL },
-    { "desktop-pref", '\0', 0, G_OPTION_ARG_NONE, &desktop_pref, N_("Open desktop preference dialog"), NULL },
-    { "one-screen", '\0', 0, G_OPTION_ARG_NONE, &one_screen, N_("Use --desktop option only for one screen"), NULL },
-    { "set-wallpaper", 'w', 0, G_OPTION_ARG_FILENAME, &set_wallpaper, N_("Set desktop wallpaper from image FILE"), N_("FILE") },
-    { "wallpaper-mode", '\0', 0, G_OPTION_ARG_STRING, &wallpaper_mode, N_("Set mode of desktop wallpaper. MODE=(color|stretch|fit|crop|center|tile|screen)"), N_("MODE") },
     { "show-pref", '\0', 0, G_OPTION_ARG_INT, &show_pref, N_("Open Preferences dialog on the page N"), N_("N") },
     { "new-win", 'n', 0, G_OPTION_ARG_NONE, &new_win, N_("Open new window"), NULL },
 #if FM_CHECK_VERSION(1, 0, 2)
@@ -70,7 +55,7 @@ static GOptionEntry opt_entries[] =
     { NULL }
 };
 
-static gboolean pcmanfm_run(gint screen_num);
+static gboolean pcmanfm_run(void);
 
 static void unix_signal_handler(int sig_num)
 {
@@ -143,7 +128,7 @@ static void single_inst_cb(const char* cwd, int screen_num)
     if(files_to_open)
         canonicalize_files_to_open(cwd);
 
-    pcmanfm_run(screen_num);
+    pcmanfm_run();
 }
 
 #if FM_CHECK_VERSION(1, 2, 0)
@@ -417,7 +402,7 @@ int main(int argc, char** argv)
     inst.prog_name = "pcmanfm";
     inst.cb = single_inst_cb;
     inst.opt_entries = opt_entries + 3;
-    inst.screen_num = gdk_x11_get_default_screen();
+    inst.screen_num = 0;
     switch(single_inst_init(&inst))
     {
     case SINGLE_INST_CLIENT:
@@ -434,7 +419,7 @@ int main(int argc, char** argv)
 
     config = init_fm_config();
 
-    if(pcmanfm_run(gdk_screen_get_number(gdk_screen_get_default())))
+    if(pcmanfm_run())
     {
         first_run = FALSE;
         fm_volume_manager_init();
@@ -457,14 +442,6 @@ int main(int argc, char** argv)
 
 static gboolean reset_options(void)
 {
-    show_desktop = FALSE;
-    desktop_off = FALSE;
-    desktop_pref = FALSE;
-    one_screen = FALSE;
-    g_free(set_wallpaper);
-    set_wallpaper = NULL;
-    g_free(wallpaper_mode);
-    wallpaper_mode = NULL;
     show_pref = -1;
     new_win = FALSE;
 #if FM_CHECK_VERSION(1, 0, 2)
@@ -475,105 +452,6 @@ static gboolean reset_options(void)
     g_strfreev(files_to_open);
     files_to_open = NULL;
     return TRUE;
-}
-
-static gboolean apply_wallpaper_settings(FmDesktop* desktop)
-{
-    gboolean wallpaper_changed = FALSE;
-
-    if(set_wallpaper)
-    {
-        if(gdk_pixbuf_get_file_info(set_wallpaper, NULL, NULL))
-        {
-            if(desktop->conf.wallpaper)
-                g_free(desktop->conf.wallpaper);
-            desktop->conf.wallpaper = set_wallpaper;
-            if(! wallpaper_mode)
-            {
-                if(desktop->conf.wallpaper_mode == FM_WP_COLOR)
-                    desktop->conf.wallpaper_mode = FM_WP_FIT;
-            }
-            wallpaper_changed = TRUE;
-            set_wallpaper = NULL;
-        }
-    }
-
-    if(wallpaper_mode)
-    {
-        FmWallpaperMode mode = fm_app_wallpaper_get_mode_by_name(wallpaper_mode);
-
-        if (mode != (FmWallpaperMode)-1
-            && mode != desktop->conf.wallpaper_mode)
-        {
-            desktop->conf.wallpaper_mode = mode;
-            wallpaper_changed = TRUE;
-        }
-    }
-
-    return wallpaper_changed;
-}
-
-static gboolean handle_desktop_mode_command(gint screen_num, gboolean* out_handled)
-{
-    FmDesktop *desktop = fm_desktop_get(screen_num, 0);
-
-    if(show_desktop)
-    {
-        if(!desktop_running)
-        {
-            fm_desktop_manager_init(one_screen ? screen_num : -1);
-            desktop_running = TRUE;
-        }
-        *out_handled = TRUE;
-        return reset_options();
-    }
-    if(desktop_off)
-    {
-        if(desktop_running)
-        {
-            desktop_running = FALSE;
-            fm_desktop_manager_finalize();
-        }
-        reset_options();
-        *out_handled = TRUE;
-        return FALSE;
-    }
-    if(show_pref > 0)
-    {
-        fm_edit_preference(GTK_WINDOW(desktop), show_pref - 1);
-        *out_handled = TRUE;
-        return reset_options();
-    }
-    if(desktop == NULL)
-    {
-        if (desktop_pref || wallpaper_mode || set_wallpaper)
-        {
-            fm_show_error(NULL, NULL, _("Desktop manager is not active."));
-            reset_options();
-            *out_handled = TRUE;
-            return FALSE;
-        }
-        *out_handled = FALSE;
-        return FALSE;
-    }
-    if(desktop_pref)
-    {
-        fm_desktop_preference(NULL, desktop);
-        *out_handled = TRUE;
-        return reset_options();
-    }
-    if(wallpaper_mode || set_wallpaper)
-    {
-        if(apply_wallpaper_settings(desktop))
-            fm_desktop_wallpaper_changed(desktop);
-
-        reset_options();
-        *out_handled = TRUE;
-        return FALSE;
-    }
-
-    *out_handled = FALSE;
-    return FALSE;
 }
 
 static GList* build_paths_from_files_to_open(FmMainWin** win_out)
@@ -627,17 +505,15 @@ static void open_current_directory_window(FmMainWin** win_out)
     ipc_cwd = NULL;
 }
 
-gboolean pcmanfm_run(gint screen_num)
+gboolean pcmanfm_run(void)
 {
     FmMainWin *win = NULL;
     gboolean ret = TRUE;
 
-    if(!files_to_open)
+    if(!files_to_open && show_pref > 0)
     {
-        gboolean handled = FALSE;
-        gboolean result = handle_desktop_mode_command(screen_num, &handled);
-        if(handled)
-            return result;
+        fm_edit_preference(NULL, show_pref - 1);
+        return reset_options();
     }
 
     if(files_to_open)
@@ -685,39 +561,11 @@ void pcmanfm_unref()
         gtk_main_quit();
 }
 
-static void move_window_to_desktop(FmMainWin* win, FmDesktop* desktop)
-{
-    GdkScreen* screen = gtk_widget_get_screen(GTK_WIDGET(desktop));
-    Atom atom;
-    char* atom_name = "_NET_WM_DESKTOP";
-    XClientMessageEvent xev;
-
-    gtk_window_set_screen(GTK_WINDOW(win), screen);
-    if(!XInternAtoms(gdk_x11_get_default_xdisplay(), &atom_name, 1, False, &atom))
-    {
-        return;
-    }
-    xev.type = ClientMessage;
-    xev.window = GDK_WINDOW_XID(gtk_widget_get_window(GTK_WIDGET(win)));
-    xev.message_type = atom;
-    xev.format = 32;
-    xev.data.l[0] = desktop->cur_desktop;
-    xev.data.l[1] = 0;
-    xev.data.l[2] = 0;
-    xev.data.l[3] = 0;
-    xev.data.l[4] = 0;
-    XSendEvent(gdk_x11_get_default_xdisplay(), GDK_ROOT_WINDOW(), False,
-               (SubstructureNotifyMask | SubstructureRedirectMask),
-               (XEvent *) &xev);
-}
-
 gboolean pcmanfm_open_folder(GAppLaunchContext* ctx, GList* folder_infos, gpointer user_data, GError** err)
 {
     GList* l = folder_infos;
     gboolean use_new_win = new_win;
 
-    if (!use_new_win && user_data && FM_IS_DESKTOP(user_data))
-        use_new_win = app_config->desktop_folder_new_win;
     if(use_new_win)
     {
         FmMainWin *win = fm_main_win_add_win(NULL,
@@ -732,8 +580,6 @@ gboolean pcmanfm_open_folder(GAppLaunchContext* ctx, GList* folder_infos, gpoint
         FmFileInfo* fi = (FmFileInfo*)l->data;
         fm_main_win_open_in_last_active(fm_file_info_get_path(fi));
     }
-    if(user_data && FM_IS_DESKTOP(user_data))
-        move_window_to_desktop(fm_main_win_get_last_active(), user_data);
     return TRUE;
 }
 

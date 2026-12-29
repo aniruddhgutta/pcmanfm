@@ -9,7 +9,7 @@ install_man(configure_file(
   configuration: man_cdata,
 ))
 
-foreach d : ['pcmanfm.desktop.in', 'pcmanfm-desktop-pref.desktop.in']
+foreach d : ['pcmanfm.desktop.in']
   i18n.merge_file(
     input: d,
     output: fs.stem(d),

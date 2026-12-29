@@ -21,7 +21,6 @@ custom_target('about.ui',
 
 glade_files = [
   'pref.glade',
-  'desktop-pref.glade',
   'autorun.glade',
   'connect.glade',
 ]

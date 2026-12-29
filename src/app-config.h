@@ -23,17 +23,6 @@ G_BEGIN_DECLS
 
 typedef enum
 {
-    FM_WP_COLOR,
-    FM_WP_STRETCH,
-    FM_WP_FIT,
-    FM_WP_CENTER,
-    FM_WP_TILE,
-    FM_WP_CROP,
-    FM_WP_SCREEN
-}FmWallpaperMode;
-
-typedef enum
-{
     FM_OPEN_IN_CURRENT_TAB,
     FM_OPEN_IN_NEW_TAB,
     FM_OPEN_IN_NEW_WINDOW,
@@ -42,35 +31,6 @@ typedef enum
 
 typedef struct _FmAppConfig         FmAppConfig;
 typedef struct _FmAppConfigClass        FmAppConfigClass;
-
-typedef struct
-{
-    FmWallpaperMode wallpaper_mode;
-    char* wallpaper;
-    char** wallpapers;
-    int wallpapers_configured;
-    gboolean wallpaper_common;
-    gint configured : 1;
-    gint changed : 1;
-    GdkColor desktop_bg;
-    GdkColor desktop_fg;
-    GdkColor desktop_shadow;
-    char* desktop_font;
-    char *folder;
-    gboolean show_wm_menu;
-#if FM_CHECK_VERSION(1, 0, 2)
-    FmSortMode desktop_sort_type;
-    FmFolderModelCol desktop_sort_by;
-#else
-    GtkSortType desktop_sort_type;
-    int desktop_sort_by;
-#endif
-#if FM_CHECK_VERSION(1, 2, 0)
-    gboolean show_documents;
-    gboolean show_trash;
-    gboolean show_mounts;
-#endif
-} FmDesktopConfig;
 
 typedef struct
 {
@@ -95,7 +55,6 @@ struct _FmAppConfig
     int win_height;
     int splitter_pos;
     gboolean media_in_new_tab;
-    gboolean desktop_folder_new_win;
     gboolean change_tab_on_drop;
     gboolean close_on_unmount;
 #if FM_CHECK_VERSION(1, 2, 0)
@@ -121,7 +80,6 @@ struct _FmAppConfig
     char *home_path;
 #endif
 
-    FmDesktopConfig desktop_section;
 
     /* "gtk" (default: use the system GTK theme untouched) or "custom"
      * (apply custom_font + every *_color field below as an application-
@@ -185,8 +143,6 @@ void pcmanfm_apply_appearance(FmAppConfig* cfg);
 
 void fm_app_config_save_profile(FmAppConfig* cfg, const char* name);
 
-void fm_app_config_load_desktop_config(GKeyFile *kf, const char *group, FmDesktopConfig *cfg);
-void fm_app_config_save_desktop_config(GString *buf, const char *group, FmDesktopConfig *cfg);
 
 #if FM_CHECK_VERSION(1, 0, 2)
 gboolean fm_app_config_get_config_for_path(FmPath *path, FmSortMode *mode,
@@ -213,8 +169,6 @@ void fm_app_config_set_autorun_choice(FmAppConfig *cfg,
                                       const char *content_type,
                                       const char *app, gboolean dont_ask);
 
-FmWallpaperMode fm_app_wallpaper_get_mode_by_name(const char *name);
-const char *fm_app_wallpaper_get_mode_name(FmWallpaperMode mode);
 
 G_END_DECLS
 

@@ -19,7 +19,6 @@ gettext_package = 'pcmanfm'
 # ---------------------------------------------------------------------------
 # dependencies (mirrors configure.ac's gio_modules/fm_modules)
 # ---------------------------------------------------------------------------
-x11_dep = dependency('x11')
 gio_deps = [
   dependency('gthread-2.0'),
   dependency('gio-unix-2.0', version: '>=2.18.0'),

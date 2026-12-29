@@ -5,7 +5,6 @@ pcmanfm_sources = files(
   'location-popup.c',
   'main-win.c',
   'tab-page.c',
-  'desktop.c',
   'volume-manager.c',
   'pref.c',
   'single-inst.c',
@@ -25,7 +24,7 @@ m_dep = cc.find_library('m', required: false)
 executable('pcmanfm', pcmanfm_sources,
   c_args: pcmanfm_cflags,
   include_directories: [config_h_inc],
-  dependencies: [x11_dep, m_dep] + fm_deps,
+  dependencies: [m_dep] + fm_deps,
   install: true,
 )
 
