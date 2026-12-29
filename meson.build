@@ -2,7 +2,7 @@ project('pcmanfm', 'c',
   version: '1.4.0',
   license: 'GPL-2.0-or-later',
   default_options: ['c_std=gnu99', 'warning_level=1', 'buildtype=release', 'strip=true'],
-  meson_version: '>=0.60.0',
+  meson_version: '>=0.64.0',
 )
 
 cc = meson.get_compiler('c')
@@ -15,6 +15,9 @@ libdir = join_paths(prefix, get_option('libdir'))
 sysconfdir = join_paths(prefix, get_option('sysconfdir'))
 
 gettext_package = 'pcmanfm'
+
+# overrides the libfm-archive dependencies below
+subproject('libfm-archive')
 
 # ---------------------------------------------------------------------------
 # dependencies (mirrors configure.ac's gio_modules/fm_modules)

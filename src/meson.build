@@ -26,6 +26,7 @@ executable('pcmanfm', pcmanfm_sources,
   include_directories: [config_h_inc],
   dependencies: [m_dep] + fm_deps,
   install: true,
+  install_rpath: libdir,
 )
 
 install_headers('pcmanfm-modules.h')

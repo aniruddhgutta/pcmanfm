@@ -36,11 +36,11 @@ desktop files, and the dev-only `tests/` directory are gone, and all
 translations (`po/`) were dropped — this fork is English-only now.
 Source tree went from 47M to 22M.
 
-Builds `libfm-archive` first, then `pcmanfm`, in the correct order.
-Each project's `build/` directory is only configured (`meson setup`)
-once; a plain build afterwards goes straight to `meson compile` (==
-`ninja`), and Meson picks up `ccache` on its own if it's installed, so
-repeat builds are fast.
+`libfm-archive` lives in `subprojects/`, so one build covers both:
+
+    meson setup build && meson compile -C build
+
+or `./do [build|install|clean|distclean|uninstall]`.
 
 ## Archive browsing
 
@@ -162,5 +162,5 @@ one-time migration and never written to; it's just left alone, unused.
 - `src/` — pcmanfm itself
 - `src/kdl-mini.{c,h}` — the small vendored KDL reader/writer backing the config above
 - `src/location-popup.{c,h}` — the Ctrl+L floating zoxide-style jump popup
-- `libfm-archive/` — the vendored libfm-archive fork (build it first)
+- `subprojects/libfm-archive/` — the vendored libfm-archive fork
 - `data/`, `po/` — pcmanfm's data files and translations

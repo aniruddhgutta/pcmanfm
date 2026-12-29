@@ -2,7 +2,7 @@ project('libfm-archive', 'c',
   version: '1.4.1',
   license: 'GPL-2.0-or-later',
   default_options: ['c_std=gnu99', 'warning_level=1', 'buildtype=release', 'strip=true'],
-  meson_version: '>=0.56.0',
+  meson_version: '>=0.64.0',
 )
 
 cc = meson.get_compiler('c')
@@ -155,6 +155,7 @@ endif
 giomodulesdir = join_paths(libdir, 'gio', 'modules')
 
 subdir('src')
+subdir('include/libfm-archive')
 subdir('data')
 
 summary({
