@@ -1,8 +1,17 @@
-# pcmanfm (+ libfm-archive)
+# pcmanfm
 
-A trimmed, GTK3-only fork of PCManFM, bundled with `libfm-archive` — a
+A trimmed, GTK3-only fork of PCManFM, bundled with `libfm-archive`: a
 renamed, vendored fork of libfm with native libarchive-based compress/
-extract support, plus in-place archive browsing (see below).
+extract support and in-place archive browsing. The binary and config
+paths are still called `pcmanfm`.
+
+By default the window is just a menubar and your files. Turn the rest
+back on from the View menu, or with F9 (side pane) and Ctrl+B (status
+bar).
+
+There is no desktop mode (wallpaper, desktop icons), so `--desktop`,
+`--set-wallpaper` and related flags are gone, along with every direct
+Xlib call. It runs natively on Wayland.
 
 `libfm-archive` installs under names distinct from any distro-packaged
 `libfm` (`libfm-archive.so`, `$(datadir)/libfm-archive`,
@@ -12,35 +21,49 @@ file that package owns.
 
 ## Build
 
-Meson + Ninja, via `build.sh`:
+Needs Meson (>= 0.64), Ninja, pkg-config, gettext and the headers for
+GLib, GTK3, libarchive and menu-cache. libexif is optional.
+`libfm-archive` is a Meson subproject, so one build covers both:
 
 ```sh
-./build.sh              # build + install both (default)
-./build.sh build        # build only, don't install
-./build.sh clean        # remove compiled objects/binaries
-./build.sh distclean    # wipe both build/ dirs entirely
-./build.sh uninstall
-PREFIX=/usr/local ./build.sh   # install elsewhere (default is /usr)
+meson setup build && meson compile -C build
 ```
 
-Both projects build as `release` with symbols stripped by default (set
-in each `meson.build`'s `default_options`) — this is a personal fork
-under full control, so there's no reason to ship debug symbols. This
-cut the installed `.so`/binary footprint by roughly 60% with zero
-behavior change (optimization + stripping only, nothing removed).
+Or use the wrapper:
 
-`libfm-archive` is also trimmed down to just what pcmanfm actually
-uses: the never-built `demo`/`udisks` code paths, the unused
-`libfm-pref-apps`/`lxshortcut` standalone tools and their man pages/
-desktop files, and the dev-only `tests/` directory are gone, and all
-translations (`po/`) were dropped — this fork is English-only now.
-Source tree went from 47M to 22M.
+```sh
+./do                          # build + install (uses sudo)
+./do build                    # build only
+./do clean                    # remove compiled objects
+./do distclean                # wipe build/
+./do uninstall
+PREFIX=/usr/local ./do        # default is /usr
+```
 
-`libfm-archive` lives in `subprojects/`, so one build covers both:
+`PREFIX` only takes effect when `build/` is first configured; run
+`./do distclean` before changing it.
 
-    meson setup build && meson compile -C build
+Builds are `release` and stripped by default (`default_options` in each
+`meson.build`).
 
-or `./do [build|install|clean|distclean|uninstall]`.
+`libfm-archive` is trimmed to what pcmanfm uses: the `demo`/`udisks`
+code paths, the `libfm-pref-apps`/`lxshortcut` tools, `tests/` and all
+translations are gone. This fork is English-only.
+
+## Nix
+
+```sh
+nix run github:aniruddhgutta/pcmanfm
+```
+
+The flake also exports `overlays.default`, which adds `pkgs.pcmanfm`:
+
+```nix
+inputs.pcmanfm.url = "github:aniruddhgutta/pcmanfm";
+# then, in a module:
+nixpkgs.overlays = [ inputs.pcmanfm.overlays.default ];
+environment.systemPackages = [ pkgs.pcmanfm ];
+```
 
 ## Archive browsing
 
@@ -86,10 +109,10 @@ profile — a custom `--profile name` still gets its own
 ```kdl
 ui {
     always_show_tabs false
-    side_pane_mode places
+    side_pane_mode hidden places    // drop "hidden" to show it
     sort name ascending
-    toolbar newtab navigation home
-    show_statusbar true
+    toolbar hidden                  // or: newtab navigation home
+    show_statusbar false
 }
 ```
 
@@ -163,4 +186,5 @@ one-time migration and never written to; it's just left alone, unused.
 - `src/kdl-mini.{c,h}` — the small vendored KDL reader/writer backing the config above
 - `src/location-popup.{c,h}` — the Ctrl+L floating zoxide-style jump popup
 - `subprojects/libfm-archive/` — the vendored libfm-archive fork
-- `data/`, `po/` — pcmanfm's data files and translations
+- `data/` — pcmanfm's data files, including the shipped defaults
+  (`pcmanfm.conf`)

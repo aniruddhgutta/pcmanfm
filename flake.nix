@@ -8,7 +8,7 @@
         pkgs:
         with pkgs;
         stdenv.mkDerivation {
-          pname = "rdfm";
+          pname = "pcmanfm";
           version = "1.4.0";
           src = self;
 
@@ -31,7 +31,7 @@
 
           meta = {
             description = "Trimmed GTK3 fork of PCManFM with archive browsing";
-            homepage = "https://github.com/aniruddhgutta/rdfm";
+            homepage = "https://github.com/aniruddhgutta/pcmanfm";
             license = lib.licenses.gpl2Plus;
             platforms = lib.platforms.linux;
             mainProgram = "pcmanfm";
@@ -44,7 +44,7 @@
         );
     in
     {
-      overlays.default = final: _: { rdfm = build final; };
+      overlays.default = final: _: { pcmanfm = build final; };
       packages = eachSystem (pkgs: {
         default = build pkgs;
       });
